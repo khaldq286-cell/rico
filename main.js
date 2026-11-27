@@ -28,7 +28,7 @@ const AI_SYSTEM = "أنت RICO AI، مساعد لمنصة RICO BOT. اتكلم �
 // قناة RICO BOT: رسائل البوت بتظهر كأنها معاد توجيهها من القناة
 const CHANNEL_LINK = "https://whatsapp.com/channel/0029VbEATWdHgZWfwMtoip0V";
 const CHANNEL_CODE = "0029VbEATWdHgZWfwMtoip0V";
-const BUILD = "r4-menu"; // علامة النسخة: بتظهر في آخر القائمة وفي اللوغ
+const BUILD = "r5-menu"; // علامة النسخة: بتظهر في اللوغ
 const CHANNEL_NAME = "RICO BOT";
 
 // أرقام المطورين (على مستوى المنصة كلها)
@@ -53,6 +53,9 @@ db.support ||= [];
 db.groups ||= {};
 db.users ||= {};
 db.welcomed ||= [];
+db.installAdjust ||= 0;
+db.totalConnections ||= 0;
+db.failedConnections ||= 0;
 db.channelJid ||= process.env.CHANNEL_JID || null;
 
 // الـ plugins القديمة بتتوقع global.db و global.saveDB
@@ -173,48 +176,21 @@ addSection("games", [
 addSection("ai", ["ai"]);
 addSection("logo", ["لوجو", "لوغو", "logo"]);
 
-const MENU_LINE = "── ⋅ ⋅ ── 🪻 ── ⋅ ⋅ ──";
+// القائمة الرئيسية: العنوان فوق والأقسام كل واحد في سطر
+const MENU_SECTIONS = [".ادمن", ".اسلام", ".لوجو", ".ai", ".edit", ".العاب"];
 
-// نص القائمة الرئيسية (نفسو بيتبعت كترحيب بعد الربط)
-function menuHeader(sections) {
-  const list = sections.map((s, i) => `⦑ ${i + 1} ⦒ ⦂ ${s.title} (${s.cmds.length})`).join("\n");
-  return (
-    `*مـرحبا بك فيRICO BOT 👑 اختر القسم*\n${MENU_LINE}\n\n` +
-    `${list}\n\n${MENU_LINE}\n` +
-    `.ادمن`
-    `.العاب`
-    `.اسلام`
-    `.لوجو`
-    `.ai`
-    `.edit`
-  );
+function menuHeader() {
+  return `*اخــــتر قـسم مـن اقــسامRICO BOT 👑*\n` + MENU_SECTIONS.join("\n");
 }
-const welcomeText = () => menuHeader(buildSections(true, false));
+
+// رسالة الترحيب بعد ما الرقم يتنصب: نفس شكل القائمة
+const welcomeText = () => menuHeader();
 
 const menuPlugin = {
   name: "menu",
   category: "other",
   commands: ["اوامر", "menu", "قائمة"],
-  run: async ctx => {
-    const sections = buildSections(ctx.isAdmin, ctx.isDev);
-    if (!sections.length) return ctx.reply("ما في أوامر محملة حالياً.");
-
-    const arg = ctx.args[0];
-    const line = "── ⋅ ⋅ ── 🪻 ── ⋅ ⋅ ──";
-
-    if (!arg) return ctx.reply(`${menuHeader(sections)}\n_نسخة: ${BUILD}_`);
-
-    const sec = sections[Number(arg) - 1] || sections.find(s => s.key === arg || s.title === arg);
-    if (!sec) return ctx.reply("القسم ده مش موجود، اكتب .اوامر عشان تشوف الأقسام.");
-
-    const list = sec.cmds
-      .map((c, i) => `⦑ ${i + 1} ⦒ ⦂ .${c.name}${c.admin ? " 🔒" : ""}`)
-      .join("\n");
-    return ctx.reply(
-      `*⪩ ${sec.title} ↯ •*\n${line}\n\n${list}\n\n${line}\n` +
-      ` = لـ ريكو بس`
-    );
-  }
+  run: async ctx => ctx.reply(menuHeader())
 };
 
 // إضافات مدمجة: القائمة وأوامر المطور
@@ -248,6 +224,22 @@ const builtinPlugins = [
       db.maintenance = !db.maintenance;
       saveDatabase();
       await ctx.reply(db.maintenance ? "تم تفعيل وضع الصيانة" : "تم إيقاف وضع الصيانة");
+    }
+  },
+  {
+    name: "set-channel",
+    admin: true,
+    dev: true,
+    category: "owner",
+    commands: ["setchannel"],
+    run: async ctx => {
+      const jid = ctx.args[0];
+      if (!jid || !jid.endsWith("@newsletter")) {
+        return ctx.reply("اكتب: .setchannel 120363xxxxxxxx@newsletter");
+      }
+      db.channelJid = jid;
+      saveDatabase();
+      await ctx.reply("تم حفظ القناة ✅");
     }
   }
 ];
@@ -319,7 +311,7 @@ async function loadPlugins() {
   console.log("COMMANDS:", [...names, ...modern].join(", "));
 }
 
-// يبني الأقسام للقائمة من الملفات نفسها، ويخفي أقسام الأدمن عن غيره
+// يبني الأقسام من الملفات نفسها، ويخفي أقسام الأدمن عن غيره (متاح للاستخدام من الـ plugins)
 function buildSections(isAdmin, isDev) {
   const map = new Map();
   for (const p of plugins) {
@@ -373,30 +365,34 @@ function getMessageText(m) {
 }
 
 async function handleIncoming(sock, { messages, type }) {
-  if (type !== "notify") return;
+  if (type !== "notify" && type !== "append") return;
 
   const myNumber = cleanPhone(sock.user?.id?.split(":")[0]?.split("@")[0]);
+  const myLid = stripDevice(sock.user?.lid);
 
   for (const m of messages) {
+    // رسائل append (من تلفون صاحب الرقم) نقبلها بس لو منو هو
+    if (type === "append" && !m.key.fromMe) continue;
+
     const jid = m.key.remoteJid;
     if (!jid || jid === "status@broadcast") continue;
 
     const isGroup = jid.endsWith("@g.us");
-    const myLid = stripDevice(sock.user?.lid);
     const isSelfChat = !isGroup && (cleanPhone(jid) === myNumber || (!!myLid && stripDevice(jid) === myLid));
 
     // ردود البوت نفسه ما نعالجها أبداً
     if (m.key.fromMe && sock.sentIds.has(m.key.id)) continue;
 
-    const sender = m.key.fromMe ? myNumber : cleanPhone(m.key.participant || jid);
+    // isOwner: صاحب الرقم المنصّب (يستخدم كل الأوامر في الخاص والقروب)
+    // isDev:   مطور المنصة (RICO_ADMIN_NUMBERS) للأوامر اللي بتأثر على السيرفر كله
+    const rawSender = stripDevice(m.key.participant || jid);
+    const isOwner = !!m.key.fromMe || cleanPhone(rawSender) === myNumber || (!!myLid && rawSender === myLid);
+    const sender = isOwner ? myNumber : cleanPhone(rawSender);
     if (isBanned(sender)) continue;
 
     const text = getMessageText(m);
     if (!text) continue;
 
-    // isOwner: صاحب الرقم المنصّب (يستخدم كل الأوامر في أي شات)
-    // isDev:   مطور المنصة (RICO_ADMIN_NUMBERS) للأوامر اللي بتأثر على السيرفر كله
-    const isOwner = !!m.key.fromMe || sender === myNumber || (!!myLid && stripDevice(m.key.participant || jid) === myLid);
     const isDev = ADMIN_NUMBERS.includes(sender);
     const isAdmin = isOwner || isDev;
 
