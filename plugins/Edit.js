@@ -1,8 +1,11 @@
+  }
+};
 // plugins/edit.js — قسم الإيديت في RICO BOT
 // .ايديت كيلوا  → البوت يجيب 4 ايديتات (فيديوهات قصيرة) للاسم.
 //
-// المصدر: خدمة بحث تيك توك (tikwm). لو الخدمة وقفت أو اتغيرت،
+// المصدر: خدمة بحث تيك توك (tikwm). لو الخدمة وقفت أو اتغيرت أو حظرت السيرفر،
 // غيّر الرابط من متغير البيئة EDIT_API_URL من غير ما تلمس الكود.
+// لو البحث فشل، اللوغ بيطلع سطر "EDIT SEARCH ERROR" فيهو السبب الحقيقي.
 
 const API_URL = process.env.EDIT_API_URL || "https://www.tikwm.com/api/feed/search";
 const API_ORIGIN = new URL(API_URL).origin;
@@ -14,6 +17,14 @@ const TIMEOUT_MS = 20 * 1000;
 
 const CMD_RE = /^[.!\/#](?:[اإأ]يديت|[اإأ]ديت|edit)(?=\s|$)/i;
 const cooldown = new Map();
+
+// بعض الخدمات بتحظر الطلبات اللي ما فيها هيدرز متصفح
+const HEADERS = {
+  "user-agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36",
+  accept: "application/json, text/plain, */*",
+  origin: API_ORIGIN,
+  referer: API_ORIGIN + "/"
+};
 
 const absUrl = u => (/^https?:\/\//i.test(u) ? u : API_ORIGIN + (u.startsWith("/") ? "" : "/") + u);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -27,27 +38,66 @@ function shuffle(arr) {
   return a;
 }
 
-async function searchVideos(name) {
-  const body = new URLSearchParams({
+const toList = videos =>
+  videos
+    .filter(v => v && v.play && (!v.duration || v.duration <= MAX_DURATION))
+    .map(v => ({ url: absUrl(v.play), title: String(v.title || "").trim() }));
+
+// طلب واحد للخدمة (POST أو GET). لو الرد مش JSON أو الحالة غلط بنرمي خطأ فيهو السبب
+async function callApi(name, method) {
+  const params = new URLSearchParams({
     keywords: `${name} edit`,
     count: "20",
     cursor: "0",
     hd: "1"
   });
+  const isPost = method === "POST";
 
-  const res = await fetch(API_URL, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded; charset=UTF-8" },
-    body,
+  const res = await fetch(isPost ? API_URL : `${API_URL}?${params}`, {
+    method,
+    headers: isPost
+      ? { ...HEADERS, "content-type": "application/x-www-form-urlencoded; charset=UTF-8" }
+      : HEADERS,
+    body: isPost ? params : undefined,
     signal: AbortSignal.timeout(TIMEOUT_MS)
   });
 
-  const data = await res.json();
-  const videos = data?.data?.videos || [];
+  const raw = await res.text();
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    throw new Error(`${method} HTTP ${res.status} not JSON: ${raw.slice(0, 120).replace(/\s+/g, " ")}`);
+  }
+  if (!res.ok) throw new Error(`${method} HTTP ${res.status}: ${data?.msg || raw.slice(0, 120)}`);
+  return data;
+}
 
-  return videos
-    .filter(v => v && v.play && (!v.duration || v.duration <= MAX_DURATION))
-    .map(v => ({ url: absUrl(v.play), title: String(v.title || "").trim() }));
+// بنجرب POST وبعدين GET، وبنعيد المحاولة لو الخدمة قالت "حد الطلبات"
+async function searchVideos(name) {
+  let lastErr = new Error("no response");
+
+  for (const method of ["POST", "GET"]) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const data = await callApi(name, method);
+        const videos = data?.data?.videos;
+        if (Array.isArray(videos)) return toList(videos);
+
+        const msg = String(data?.msg || "");
+        lastErr = new Error(`${method} API code ${data?.code}: ${msg || "no videos field"}`);
+        if (/limit/i.test(msg)) {
+          await sleep(1500);
+          continue;
+        }
+        break; // رد غير متوقع: نجرب الطريقة التانية
+      } catch (e) {
+        lastErr = e;
+        break;
+      }
+    }
+  }
+  throw lastErr;
 }
 
 module.exports = {
