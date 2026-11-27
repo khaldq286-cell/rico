@@ -1,0 +1,20 @@
+{
+  "name": "rico-bot-v2",
+  "version": "2.0.0",
+  "private": true,
+  "type": "commonjs",
+  "main": "main.js",
+  "scripts": {
+    "start": "node main.js"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "7.0.0-rc14",
+    "express": "^5.1.0",
+    "pino": "^9.6.0",
+    "@hapi/boom": "^10.0.1",
+    "dotenv": "^16.4.7"
+  }
+}
