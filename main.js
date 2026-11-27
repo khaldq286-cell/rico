@@ -28,15 +28,8 @@ const AI_SYSTEM = "أنت RICO AI، مساعد لمنصة RICO BOT. اتكلم �
 // قناة RICO BOT: رسائل البوت بتظهر كأنها معاد توجيهها من القناة
 const CHANNEL_LINK = "https://whatsapp.com/channel/0029VbEATWdHgZWfwMtoip0V";
 const CHANNEL_CODE = "0029VbEATWdHgZWfwMtoip0V";
+const BUILD = "r4-menu"; // علامة النسخة: بتظهر في آخر القائمة وفي اللوغ
 const CHANNEL_NAME = "RICO BOT";
-
-const WELCOME_TEXT =
-  "*⪩ تم ربط رقمك في RICO BOT ✅ ↯ •*\n" +
-  "── ⋅ ⋅ ── 🪻 ── ⋅ ⋅ ──\n\n" +
-  "البوت شغال دلوقتي 🎉\n" +
-  "اكتب *جرب* أو *.اوامر* عشان تشوف الأقسام\n\n" +
-  "── ⋅ ⋅ ── 🪻 ── ⋅ ⋅ ──\n" +
-  "> ⦂ RICO BOT ╷";
 
 // أرقام المطورين (على مستوى المنصة كلها)
 const ADMIN_NUMBERS = String(process.env.RICO_ADMIN_NUMBERS || "")
@@ -71,6 +64,7 @@ const adminTokens = new Map(); // token -> expiresAt
 /* ================= helpers ================= */
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const stripDevice = j => String(j || "").replace(/:\d+@/, "@");
 const cleanPhone = v => String(v || "").replace(/\D/g, "").replace(/^0+/, "");
 const isValidPhone = p => /^\d{7,15}$/.test(p);
 const sessionPath = phone => path.join(SESSION_DIR, phone);
@@ -179,6 +173,24 @@ addSection("games", [
 addSection("ai", ["ai"]);
 addSection("logo", ["لوجو", "لوغو", "logo"]);
 
+const MENU_LINE = "── ⋅ ⋅ ── 🪻 ── ⋅ ⋅ ──";
+
+// نص القائمة الرئيسية (نفسو بيتبعت كترحيب بعد الربط)
+function menuHeader(sections) {
+  const list = sections.map((s, i) => `⦑ ${i + 1} ⦒ ⦂ ${s.title} (${s.cmds.length})`).join("\n");
+  return (
+    `*مـرحبا بك فيRICO BOT 👑 اختر القسم*\n${MENU_LINE}\n\n` +
+    `${list}\n\n${MENU_LINE}\n` +
+    `.ادمن`
+    `.العاب`
+    `.اسلام`
+    `.لوجو`
+    `.ai`
+    `.edit`
+  );
+}
+const welcomeText = () => menuHeader(buildSections(true, false));
+
 const menuPlugin = {
   name: "menu",
   category: "other",
@@ -190,16 +202,7 @@ const menuPlugin = {
     const arg = ctx.args[0];
     const line = "── ⋅ ⋅ ── 🪻 ── ⋅ ⋅ ──";
 
-    if (!arg) {
-      const list = sections
-        .map((s, i) => `⦑ ${i + 1} ⦒ ⦂ ${s.title} (${s.cmds.length})`)
-        .join("\n");
-      return ctx.reply(
-        `*⪩ مرحبا بك في ريكو بوت ↯ •*\n${line}\n\n` +
-        `*『 اختر قسم من الأقسام الآتية 』*\n\n${list}\n\n${line}\n` +
-        `اكتب .اوامر ورقم القسم، مثال: .اوامر 1`
-      );
-    }
+    if (!arg) return ctx.reply(`${menuHeader(sections)}\n_نسخة: ${BUILD}_`);
 
     const sec = sections[Number(arg) - 1] || sections.find(s => s.key === arg || s.title === arg);
     if (!sec) return ctx.reply("القسم ده مش موجود، اكتب .اوامر عشان تشوف الأقسام.");
@@ -209,7 +212,7 @@ const menuPlugin = {
       .join("\n");
     return ctx.reply(
       `*⪩ ${sec.title} ↯ •*\n${line}\n\n${list}\n\n${line}\n` +
-      `🔒 = للأدمن بس`
+      ` = لـ ريكو بس`
     );
   }
 };
@@ -219,7 +222,7 @@ const menuPlugin = {
 const builtinPlugins = [
   {
     name: "greeting",
-    match: (text, ctx) => !ctx.isGroup && !ctx.msg.key.fromMe && /^(ال)?سلام/.test(text),
+    match: (text, ctx) => !ctx.isGroup && (!ctx.msg.key.fromMe || ctx.isSelfChat) && /^(ال)?سلام/.test(text),
     run: async ctx => {
       await ctx.reply("وعليكم السلام ورحمة الله 👋");
     }
@@ -379,7 +382,8 @@ async function handleIncoming(sock, { messages, type }) {
     if (!jid || jid === "status@broadcast") continue;
 
     const isGroup = jid.endsWith("@g.us");
-    const isSelfChat = !isGroup && (cleanPhone(jid) === myNumber || jid === sock.user?.lid);
+    const myLid = stripDevice(sock.user?.lid);
+    const isSelfChat = !isGroup && (cleanPhone(jid) === myNumber || (!!myLid && stripDevice(jid) === myLid));
 
     // ردود البوت نفسه ما نعالجها أبداً
     if (m.key.fromMe && sock.sentIds.has(m.key.id)) continue;
@@ -392,7 +396,7 @@ async function handleIncoming(sock, { messages, type }) {
 
     // isOwner: صاحب الرقم المنصّب (يستخدم كل الأوامر في أي شات)
     // isDev:   مطور المنصة (RICO_ADMIN_NUMBERS) للأوامر اللي بتأثر على السيرفر كله
-    const isOwner = !!m.key.fromMe || sender === myNumber;
+    const isOwner = !!m.key.fromMe || sender === myNumber || (!!myLid && stripDevice(m.key.participant || jid) === myLid);
     const isDev = ADMIN_NUMBERS.includes(sender);
     const isAdmin = isOwner || isDev;
 
@@ -408,7 +412,7 @@ async function handleIncoming(sock, { messages, type }) {
     if (hasPrefix) recordCommand(cmdName);
 
     const reply = t => sock.sendMessage(jid, { text: t }, { quoted: m });
-    const ctx = { sock, jid, msg: m, text, sender, args, isAdmin, isOwner, isDev, isGroup, reply };
+    const ctx = { sock, jid, msg: m, text, sender, args, isAdmin, isOwner, isDev, isGroup, isSelfChat, reply };
 
     // شكل الفريمورك القديم: m.chat و m.reply و m.mentionedJid
     const legacyM = {
@@ -559,7 +563,7 @@ function attachConnectionEvents(phone, sock) {
           db.totalConnections++;
           saveDatabase();
           await sleep(1500);
-          await sock.sendMessage(`${phone}@s.whatsapp.net`, { text: WELCOME_TEXT })
+          await sock.sendMessage(`${phone}@s.whatsapp.net`, { text: welcomeText() })
             .catch(e => console.error("WELCOME ERROR", phone, e.message));
         }
       })().catch(e => console.error("OPEN HANDLER ERROR", phone, e.message));
@@ -975,7 +979,7 @@ app.get("/api/developer/numbers", requireAdmin, (req, res) => {
 /* ================= التشغيل ================= */
 
 const server = app.listen(PORT, "0.0.0.0", () => {
-  console.log(`RICO server running on port ${PORT}`);
+  console.log(`RICO server running on port ${PORT} | BUILD ${BUILD}`);
   loadPlugins()
     .then(() => restoreAllSessions())
     .catch(e => console.error("STARTUP ERROR", e.message));
