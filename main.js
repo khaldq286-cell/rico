@@ -162,6 +162,23 @@ const CATEGORY_NAMES = {
   other: "أخرى"
 };
 
+// الأقسام المتفق عليها: الأمر بيدخل القسم بالاسم، بغض النظر عن فولدر الملف
+const SECTION_ORDER = ["admins", "games", "ai", "logo", "islam", "owner", "other"];
+const COMMAND_SECTIONS = {};
+const addSection = (key, names) => names.forEach(n => (COMMAND_SECTIONS[n] = key));
+
+addSection("admins", [
+  "ايديت", "ترقية", "انزال", "ترحيب", "وداع", "كتم", "فك الكتم", "مانع",
+  "قبول طلبات الانضمام", "رفض الطلبات الانضمام", "اضافة حد", "زيادة الحد",
+  "قفل", "فتح", "طرد", "رابط", "منشن", "تحذيرات"
+]);
+addSection("games", [
+  "العاب", "علم", "تفكيك", "تركيب", "سؤال", "لغز", "تخمين", "تقييم",
+  "زواج", "نقاط", "متصدرين", "متجر", "شراء"
+]);
+addSection("ai", ["ai"]);
+addSection("logo", ["لوجو", "لوغو", "logo"]);
+
 const menuPlugin = {
   name: "menu",
   category: "other",
@@ -308,18 +325,21 @@ function buildSections(isAdmin, isDev) {
     if (p.dev && !isDev) continue;
     const names = p.legacy ? p.usage : (p.commands || []);
     if (!names || !names.length) continue;
-    const key = p.category || "other";
-    if (!map.has(key)) map.set(key, []);
-    const list = map.get(key);
     for (const name of names) {
+      const key = COMMAND_SECTIONS[name] || (p.category && p.category !== "other" ? p.category : "other");
+      if (!map.has(key)) map.set(key, []);
+      const list = map.get(key);
       if (!list.some(c => c.name === name)) list.push({ name, admin: !!p.admin });
     }
   }
-  return [...map.entries()].map(([key, cmds]) => ({
-    key,
-    title: CATEGORY_NAMES[key] || key,
-    cmds
-  }));
+  const rank = k => (SECTION_ORDER.includes(k) ? SECTION_ORDER.indexOf(k) : SECTION_ORDER.length);
+  return [...map.entries()]
+    .sort((a, b) => rank(a[0]) - rank(b[0]))
+    .map(([key, cmds]) => ({
+      key,
+      title: CATEGORY_NAMES[key] || key,
+      cmds
+    }));
 }
 
 // هل الرقم أدمن في الجروب؟
@@ -380,6 +400,7 @@ async function handleIncoming(sock, { messages, type }) {
     const hasPrefix = /^[.!\/#]/.test(firstWord);
     const cmdName = firstWord.replace(/^[.!\/#]/, "").toLowerCase();
     const args = text.split(/\s+/).slice(1);
+    const body = text.replace(/^[.!\/#]/, "").trim().toLowerCase();
 
     // كلام صاحب الرقم العادي مع الناس ما نتدخل فيه، بس أوامره (أو الرسائل المحفوظة)
     if (m.key.fromMe && !isSelfChat && !hasPrefix) continue;
@@ -406,7 +427,10 @@ async function handleIncoming(sock, { messages, type }) {
       if (plugin.auto) continue; // الردود التلقائية بعد الأوامر
 
       if (plugin.legacy) {
-        if (!plugin.command.includes(cmdName)) continue;
+        // نطابق الأمر كامل (حتى لو أكتر من كلمة) مش بس أول كلمة
+        const hit = plugin.command.find(c => body === c || body.startsWith(c + " "));
+        if (!hit) continue;
+        const legacyArgs = body.slice(hit.length).trim().split(/\s+/).filter(Boolean);
         if (plugin.group && !isGroup) continue;
         if (plugin.admin && !isAdmin) {
           const groupAdmin = isGroup && (await isGroupAdmin(sock, jid, sender));
@@ -416,8 +440,8 @@ async function handleIncoming(sock, { messages, type }) {
         try {
           await plugin.handler(legacyM, {
             conn: sock,
-            command: cmdName,
-            args,
+            command: hit,
+            args: legacyArgs,
             usedPrefix: hasPrefix ? firstWord[0] : ""
           });
         } catch (e) {
