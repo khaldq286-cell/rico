@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>RICO BOT</title>
+<link href="https://fonts.googleapis.com/css2?family=Bangers&family=Cairo:wght@400;600;700;900&display=swap" rel="stylesheet">
+<style>
+:root{--p:#8b5cf6;--b:#38bdf8;--bg:#07060f;--card:#110e22;--line:#2a2250;--tx:#ece9ff;--mut:#8f88b8}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{background:var(--bg);color:var(--tx);font-family:'Cairo',system-ui,sans-serif;min-height:100vh;overflow-x:hidden}
+body::before{content:"";position:fixed;inset:0;background:radial-gradient(circle at 20% 0,#8b5cf633,transparent 50%),radial-gradient(circle at 90% 100%,#38bdf833,transparent 50%);pointer-events:none}
+.en{font-family:'Bangers',cursive;letter-spacing:3px}
+/* ===== Splash ===== */
+#splash{position:fixed;inset:0;z-index:99;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;transition:opacity .7s,visibility .7s}
+#splash.hide{opacity:0;visibility:hidden}
+.emblem{width:170px;height:170px;position:relative;animation:float 2.2s ease-in-out infinite}
+.emblem svg{width:100%;height:100%;overflow:visible}
+.ring{transform-origin:100px 100px;animation:spin 6s linear infinite}
+.ring2{transform-origin:100px 100px;animation:spin 3.5s linear infinite reverse}
+.bolt{stroke-dasharray:60;animation:zap 1.2s linear infinite}
+.bolt:nth-child(2n){animation-delay:.3s}.bolt:nth-child(3n){animation-delay:.7s}
+.core{animation:pulse 1.6s ease-in-out infinite;transform-origin:100px 100px}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes float{50%{transform:translateY(-12px) scale(1.04)}}
+@keyframes zap{0%{stroke-dashoffset:60;opacity:0}30%{opacity:1}100%{stroke-dashoffset:-60;opacity:0}}
+@keyframes pulse{50%{transform:scale(1.08)}}
+.glow{filter:drop-shadow(0 0 14px var(--p)) drop-shadow(0 0 30px #38bdf866)}
+.splash-title{font-size:46px;background:linear-gradient(90deg,var(--p),var(--b),var(--p));background-size:200%;-webkit-background-clip:text;color:transparent;animation:shine 2s linear infinite}
+@keyframes shine{to{background-position:200%}}
+.loadbar{width:150px;height:4px;border-radius:9px;background:#ffffff14;overflow:hidden}
+.loadbar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--p),var(--b));animation:load 2.6s ease forwards}
+@keyframes load{to{width:100%}}
+/* ===== App ===== */
+#app{max-width:520px;margin:auto;min-height:100vh;padding:14px 14px 96px;position:relative}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
+.status{display:flex;align-items:center;gap:6px;font-size:13px;padding:5px 11px;border:1px solid var(--line);border-radius:20px;background:var(--card)}
+.dot{width:8px;height:8px;border-radius:50%;background:#22c55e;box-shadow:0 0 8px #22c55e;animation:blink 1.5s infinite}
+@keyframes blink{50%{opacity:.35}}
+.brand{display:flex;align-items:center;gap:8px}
+.brand .mini{width:38px;height:38px}
+.brand b{font-size:22px;line-height:1;display:block;background:linear-gradient(90deg,var(--p),var(--b));-webkit-background-clip:text;color:transparent}
+.brand small{color:var(--mut);font-size:10px;letter-spacing:2px}
+.page{display:none;animation:in .45s}
+.page.on{display:block}
+@keyframes in{from{opacity:0;transform:translateY(14px)}}
+h2{font-size:26px;margin-bottom:4px}
+.sub{color:var(--mut);font-size:13px;margin-bottom:16px}
+/* electric card */
+.card{position:relative;background:var(--card);border-radius:20px;padding:18px;margin-bottom:14px}
+.card::before{content:"";position:absolute;inset:-2px;border-radius:22px;z-index:-1;background:conic-gradient(from var(--a,0deg),transparent 0 60%,var(--p),var(--b),transparent);animation:rot 4s linear infinite}
+.card::after{content:"";position:absolute;inset:0;border-radius:20px;background:var(--card);z-index:-1}
+@property --a{syntax:'<angle>';inherits:false;initial-value:0deg}
+@keyframes rot{to{--a:360deg}}
+.hero{text-align:center;padding:26px 16px}
+.hero .emblem{margin:0 auto 10px;width:150px;height:150px}
+.hero h1{font-size:44px;background:linear-gradient(90deg,var(--p),var(--b));-webkit-background-clip:text;color:transparent}
+.hero p{color:var(--mut);font-size:13px;margin:6px 0 16px}
+.btn{width:100%;border:0;border-radius:14px;padding:14px;font:inherit;font-size:17px;color:#fff;cursor:pointer;background:linear-gradient(135deg,var(--p),#6366f1 55%,var(--b));box-shadow:0 6px 24px #8b5cf655;position:relative;overflow:hidden;transition:transform .15s}
+.btn:active{transform:scale(.97)}
+.btn::after{content:"";position:absolute;top:0;left:-60%;width:40%;height:100%;background:linear-gradient(90deg,transparent,#ffffff55,transparent);transform:skewX(-20deg);animation:sweep 3s infinite}
+@keyframes sweep{to{left:130%}}
+.btn.ghost{background:transparent;border:1px solid var(--line);box-shadow:none}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 6px;text-align:center}
+.stat b{display:block;font-size:24px;color:var(--b)}
+.stat span{font-size:11px;color:var(--mut)}
+.item{display:flex;align-items:center;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:10px;cursor:pointer;transition:.2s}
+.item:active{border-color:var(--p);transform:scale(.98)}
+.item .ic{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;font-size:20px;background:#8b5cf622}
+.item div{flex:1}.item small{display:block;color:var(--mut);font-size:12px}
+/* install */
+label{font-size:13px;color:var(--mut);display:block;margin-bottom:8px}
+.phone{display:flex;gap:8px;direction:ltr;margin-bottom:8px}
+select,input,textarea{font:inherit;background:#0b0918;color:var(--tx);border:1px solid var(--line);border-radius:12px;padding:13px;outline:none;width:100%}
+select{width:105px;flex:none}
+input:focus,textarea:focus,select:focus{border-color:var(--p);box-shadow:0 0 0 3px #8b5cf633}
+.hint{font-size:11px;color:var(--mut);margin-bottom:14px}
+#result{display:none;text-align:center}
+.timer{position:relative;width:170px;height:170px;margin:6px auto 12px}
+.timer svg{transform:rotate(-90deg);width:100%;height:100%}
+.timer circle{fill:none;stroke-width:9;stroke-linecap:round}
+.timer .bg{stroke:#ffffff10}
+.timer .fg{stroke:url(#g);stroke-dasharray:471;stroke-dashoffset:0;filter:drop-shadow(0 0 6px var(--p))}
+.timer .t{position:absolute;inset:0;display:grid;place-items:center;font-size:34px}
+.code{font-size:34px;letter-spacing:6px;direction:ltr;margin:6px 0 12px;color:var(--b);text-shadow:0 0 18px #38bdf877}
+.ok{color:#22c55e;font-size:20px;margin-top:10px}
+.err{color:#f87171;font-size:13px;margin-top:10px}
+/* chat */
+#chat{height:46vh;overflow:auto;display:flex;flex-direction:column;gap:8px;padding:4px}
+.msg{max-width:82%;padding:10px 13px;border-radius:14px;font-size:14px;line-height:1.6}
+.msg.bot{background:#1b1636;border:1px solid var(--line);align-self:flex-start;border-bottom-right-radius:3px}
+.msg.me{background:linear-gradient(135deg,var(--p),#6366f1);align-self:flex-end;border-bottom-left-radius:3px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.chip{font-size:12px;padding:7px 12px;border:1px solid var(--line);border-radius:20px;background:var(--card);cursor:pointer}
+.row{display:flex;gap:8px}.row .btn{width:56px;padding:0}
+/* games */
+.games{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.g{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px 8px;text-align:center;cursor:pointer;font-size:16px}
+.g span{display:block;font-size:32px;margin-bottom:6px}
+.board{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;max-width:270px;margin:12px auto;direction:ltr}
+.cell{aspect-ratio:1;border-radius:14px;background:#0b0918;border:1px solid var(--line);display:grid;place-items:center;font-size:40px;cursor:pointer}
+.cell.X{color:var(--b)}.cell.O{color:var(--p)}
+.rps{display:flex;justify-content:center;gap:12px;margin:14px 0}
+.rps button{font-size:34px;width:74px;height:74px;border-radius:18px;border:1px solid var(--line);background:var(--card);cursor:pointer}
+#gmsg{text-align:center;min-height:26px;color:var(--b)}
+/* nav */
+nav{position:fixed;bottom:10px;left:50%;transform:translateX(-50%);width:min(500px,calc(100% - 20px));display:flex;justify-content:space-around;background:#0d0a1ccc;backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:24px;padding:8px 4px;z-index:20}
+nav button{flex:1;background:none;border:0;color:var(--mut);font:inherit;font-size:11px;display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 0;border-radius:16px;cursor:pointer;transition:.25s}
+nav button i{font-style:normal;font-size:20px}
+nav button.on{color:#fff;background:linear-gradient(135deg,#8b5cf655,#38bdf833);box-shadow:0 0 16px #8b5cf655}
+.foot{text-align:center;color:var(--mut);font-size:11px;letter-spacing:2px;margin-top:18px;cursor:pointer}
+/* developer panel */
+.rowd{display:flex;gap:8px;flex-wrap:wrap}
+.rowd input{flex:1;min-width:120px}
+.rowd .btn{flex:1;width:auto;padding:12px}
+</style>
+</head>
+<body>
+
+<!-- أيقونة ريكو (SVG) – استعملها في أكتر من مكان -->
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b5cf6"/><stop offset="1" stop-color="#38bdf8"/></linearGradient>
+    <symbol id="rico" viewBox="0 0 200 200">
+      <g class="ring" fill="none" stroke="url(#g)" stroke-width="3" stroke-dasharray="10 8"><circle cx="100" cy="100" r="92"/></g>
+      <g class="ring2" fill="none" stroke="url(#g)" stroke-width="2" opacity=".7"><circle cx="100" cy="100" r="78" stroke-dasharray="30 14"/></g>
+      <g stroke="#38bdf8" stroke-width="3" fill="none" stroke-linecap="round" class="glow">
+        <path class="bolt" d="M100 8 L92 30 L108 36 L98 56"/>
+        <path class="bolt" d="M192 100 L170 92 L164 108 L144 98"/>
+        <path class="bolt" d="M100 192 L108 170 L92 164 L102 144"/>
+        <path class="bolt" d="M8 100 L30 108 L36 92 L56 102"/>
+        <path class="bolt" d="M160 40 L148 56 L160 62"/>
+        <path class="bolt" d="M40 160 L52 144 L40 138"/>
+      </g>
+      <g class="core glow">
+        <circle cx="100" cy="100" r="58" fill="#0b0918" stroke="url(#g)" stroke-width="4"/>
+        <text x="100" y="124" text-anchor="middle" font-family="Bangers" font-size="76" fill="url(#g)">R</text>
+      </g>
+    </symbol>
+  </defs>
+</svg>
+
+<!-- ===== الهبية ===== -->
+<div id="splash">
+  <div class="emblem"><svg><use href="#rico"/></svg></div>
+  <div class="splash-title en">RICO BOT</div>
+  <div class="loadbar"><i></i></div>
+</div>
+
+<div id="app">
+  <header>
+    <div class="status"><span class="dot"></span> شغال</div>
+    <div class="brand">
+      <div><b class="en">RICO BOT</b><small>BOT APP</small></div>
+      <div class="emblem mini"><svg><use href="#rico"/></svg></div>
+    </div>
+  </header>
+
+  <!-- الرئيسية -->
+  <section class="page on" id="home">
+    <div class="card hero">
+      <div class="emblem"><svg><use href="#rico"/></svg></div>
+      <h1 class="en">RICO BOT</h1>
+      <p>اربط حسابك بكود واحد وأبداً في ثواني.</p>
+      <button class="btn" onclick="go('install')">⚡ ابدأ التنصيب الآن</button>
+    </div>
+    <div class="stats">
+      <div class="stat"><b data-n="10">0</b><span>ثانية الربط</span></div>
+      <div class="stat"><b>24/7</b><span>شغال</span></div>
+      <div class="stat"><b data-n="67" id="usersN">0</b><span>حساب مربوط</span></div>
+    </div>
+    <div class="item" onclick="go('ai')"><div class="ic">🤖</div><div>الذكاء الاصطناعي<small>اسأل أي حاجة</small></div>›</div>
+    <div class="item" onclick="go('games')"><div class="ic">🎮</div><div>الألعاب<small>XO وحجر ورقة مقص</small></div>›</div>
+    <div class="item" onclick="go('support')"><div class="ic">🛟</div><div>الدعم<small>بنقرأ مشكلتك</small></div>›</div>
+    <div class="foot en" onclick="go('dev')">DEVELOPED BY RICO</div>
+  </section>
+
+  <!-- التنصيب -->
+  <section class="page" id="install">
+    <h2>تنصيب RICO 🚀</h2>
+    <p class="sub">اربط السيرفر بالبوت في دقيقة.</p>
+    <div class="card" id="form">
+      <label>رقم الواتساب</label>
+      <div class="phone">
+        <select id="cc">
+          <option value="249" selected>🇸🇩 +249</option><option value="20">🇪🇬 +20</option><option value="966">🇸🇦 +966</option>
+          <option value="971">🇦🇪 +971</option><option value="965">🇰🇼 +965</option><option value="974">🇶🇦 +974</option>
+          <option value="973">🇧🇭 +973</option><option value="968">🇴🇲 +968</option><option value="962">🇯🇴 +962</option>
+          <option value="964">🇮🇶 +964</option><option value="963">🇸🇾 +963</option><option value="961">🇱🇧 +961</option>
+          <option value="212">🇲🇦 +212</option><option value="213">🇩🇿 +213</option><option value="216">🇹🇳 +216</option>
+          <option value="218">🇱🇾 +218</option><option value="967">🇾🇪 +967</option>
+        </select>
+        <input id="num" type="tel" inputmode="numeric" placeholder="9XXXXXXXX" maxlength="12">
+      </div>
+      <div class="hint">اكتب الرقم من غير الصفر ومن غير مفتاح الدولة.</div>
+      <button class="btn" id="goBtn" onclick="install()">⚡ ربط وتوليد كود الاقتران</button>
+      <div class="err" id="err"></div>
+    </div>
+    <div class="card" id="result">
+      <div class="sub" style="margin:0">كود الاقتران الخاص بيك</div>
+      <div class="code en" id="code">--------</div>
+      <button class="btn ghost" onclick="copyCode()" id="cpBtn">📋 نسخ الكود</button>
+      <div class="timer">
+        <svg viewBox="0 0 170 170"><circle class="bg" cx="85" cy="85" r="75"/><circle class="fg" id="fg" cx="85" cy="85" r="75"/></svg>
+        <div class="t en" id="tt">120</div>
+      </div>
+      <div class="sub">واتساب ← الأجهزة المرتبطة ← ربط برقم الهاتف، وأدخل الكود.</div>
+      <div class="ok" id="ok" style="display:none">🎉 مبروك! الرقم اترتبط بنجاح</div>
+    </div>
+  </section>
+
+  <!-- الذكاء -->
+  <section class="page" id="ai">
+    <h2>RICO AI 🤖</h2>
+    <p class="sub">اسألني عن التنصيب أو أي حاجة.</p>
+    <div class="card"><div id="chat"><div class="msg bot">أهلاً 👋 أنا RICO AI. اسألني عن طريقة الربط أو أي حاجة تانية.</div></div></div>
+    <div class="chips">
+      <span class="chip" onclick="ask('كيف أربط البوت؟')">كيف أربط البوت؟</span>
+      <span class="chip" onclick="ask('الكود ما شغال')">الكود ما شغال</span>
+      <span class="chip" onclick="ask('البوت مجاني؟')">البوت مجاني؟</span>
+    </div>
+    <div class="row"><input id="q" placeholder="اكتب سؤالك..." onkeydown="if(event.key==='Enter')ask()"><button class="btn" onclick="ask()">➤</button></div>
+  </section>
+
+  <!-- الألعاب -->
+  <section class="page" id="games">
+    <h2>الألعاب 🎮</h2>
+    <p class="sub">اختار لعبة وابدأ.</p>
+    <div class="games">
+      <div class="g" onclick="startXO()"><span>❌</span>XO ضد البوت</div>
+      <div class="g" onclick="startRPS()"><span>✊</span>حجر ورقة مقص</div>
+    </div>
+    <div id="gArea"></div>
+    <div id="gmsg"></div>
+  </section>
+
+  <!-- الدعم -->
+  <section class="page" id="support">
+    <h2>الدعم 🛟</h2>
+    <p class="sub">بنقرأ مشكلتك ونرد عليك في أقرب وقت.</p>
+    <div class="card">
+      <label>ايه المشكلة؟</label>
+      <textarea id="sp" rows="5" placeholder="مثال: الكود بيظهر بس الواتساب بيقول تعذّر ربط الجهاز"></textarea>
+      <label style="margin-top:12px">للتواصل معاك (اختياري)</label>
+      <input id="ct" placeholder="يوزر تليجرام أو رقم">
+      <button class="btn" style="margin-top:14px" onclick="sendSupport()">📨 إرسال البلاغ</button>
+      <div class="ok" id="spOk" style="display:none;font-size:15px">وصلنا بلاغك ✅</div>
+    </div>
+  </section>
+
+  <!-- لوحة المطور -->
+  <section class="page" id="dev">
+    <h2>لوحة المطور 🔐</h2>
+    <p class="sub">للمطور بس.</p>
+
+    <div id="devLogin" class="card">
+      <label>كود المطور</label>
+      <input id="devPass" type="password" placeholder="كود التفعيل">
+      <button class="btn" style="margin-top:12px" onclick="devLogin()">دخول</button>
+    </div>
+
+    <div id="devPanel" style="display:none">
+      <div class="stats">
+        <div class="stat"><b id="dUsers">0</b><span>أرقام</span></div>
+        <div class="stat"><b id="dConn">0</b><span>متصلين</span></div>
+        <div class="stat"><b id="dFail">0</b><span>فشل</span></div>
+      </div>
+
+      <div class="card">
+        <div id="dLimit" class="sub"></div>
+        <div class="rowd">
+          <input id="dLimitIn" type="number" min="1" placeholder="الحد الجديد">
+          <button class="btn" onclick="setLimit()">حفظ</button>
+        </div>
+        <div class="rowd" style="margin-top:10px">
+          <button class="btn ghost" onclick="adjust(-10)">-10</button>
+          <button class="btn ghost" onclick="adjust(10)">+10</button>
+          <button class="btn ghost" id="dMaint" onclick="toggleMaint()">الصيانة</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <label>حظر أو رفع حظر رقم</label>
+        <input id="dPhone" placeholder="الرقم بالصيغة الدولية">
+        <div class="rowd" style="margin-top:10px">
+          <button class="btn" onclick="banAct('ban')">حظر</button>
+          <button class="btn ghost" onclick="banAct('unban')">رفع الحظر</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <label>إعلان لكل الأرقام المتصلة</label>
+        <textarea id="dAnn" rows="3"></textarea>
+        <button class="btn" style="margin-top:10px" onclick="announce()">إرسال الإعلان</button>
+        <div class="sub" id="dAnnOk" style="margin:8px 0 0"></div>
+      </div>
+
+      <div class="card">
+        <label>أكتر الأوامر استخداماً</label>
+        <div class="rowd">
+          <button class="btn ghost" onclick="loadCmds('d')">يوم</button>
+          <button class="btn ghost" onclick="loadCmds('w')">أسبوع</button>
+          <button class="btn ghost" onclick="loadCmds('y')">سنة</button>
+        </div>
+        <div id="dCmds" class="sub" style="margin:10px 0 0"></div>
+      </div>
+
+      <div class="card">
+        <label>الأرقام المربوطة</label>
+        <button class="btn ghost" onclick="loadNumbers()">تحديث القائمة</button>
+        <div id="dNums" class="sub" style="margin-top:10px"></div>
+      </div>
+
+      <button class="btn ghost" onclick="devLogout()">تسجيل الخروج</button>
+      <div class="err" id="devErr"></div>
+    </div>
+  </section>
+
+  <nav>
+    <button data-p="support" onclick="go('support')"><i>🛟</i>الدعم</button>
+    <button data-p="games" onclick="go('games')"><i>🎮</i>الألعاب</button>
+    <button data-p="ai" onclick="go('ai')"><i>🤖</i>الذكاء</button>
+    <button data-p="install" onclick="go('install')"><i>🚀</i>التنصيب</button>
+    <button data-p="home" class="on" onclick="go('home')"><i>🏠</i>الرئيسية</button>
+  </nav>
+</div>
+
+<script>
+/* ضع رابط السيرفر هنا. لو فاضي بيشتغل وضع تجريبي (الكود وهمي للتجربة بس) */
+const API = "https://rico-ai-5.onrender.com";
+
+const $ = id => document.getElementById(id);
+setTimeout(() => $('splash').classList.add('hide'), 2900);
+counters();
+
+function go(p){
+  document.querySelectorAll('.page').forEach(e => e.classList.toggle('on', e.id === p));
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.p === p));
+  scrollTo({top:0,behavior:'smooth'});
+}
+function counters(){
+  document.querySelectorAll('[data-n]').forEach(el=>{
+    const to=+el.dataset.n;let n=0;
+    const t=setInterval(()=>{n+=Math.ceil(to/25);if(n>=to){n=to;clearInterval(t)}el.textContent=n+(to===10?'s':'')},40);
+  });
+  if(API) fetch(API+'/api/stats').then(r=>r.json()).then(d=>{ if(d.users!=null) $('usersN').textContent=d.users }).catch(()=>{});
+}
+
+/* ===== التنصيب ===== */
+let tmr;
+async function install(){
+  const raw = $('num').value.replace(/\D/g,'').replace(/^0+/,'');
+  $('err').textContent='';
+  if(raw.length < 7){ $('err').textContent='اكتب الرقم صاح'; return; }
+  const number = $('cc').value + raw;
+  const btn = $('goBtn'); btn.disabled = true; btn.textContent = 'جاري التنصيب...';
+  try{
+    let code;
+    if(API){
+      const r = await fetch(API+'/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({number})});
+      const d = await r.json();
+      if(!r.ok || !d.code) throw new Error(d.message || 'فشل توليد الكود');
+      code = d.code;
+    }else{
+      await new Promise(r=>setTimeout(r,1500));
+      code = Array.from({length:8},()=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random()*32)]).join('');
+      $('err').textContent = '(وضع تجريبي: الكود دا وهمي، اربط السيرفر في API)';
+    }
+    showCode(code, number);
+  }catch(e){
+    $('err').textContent = e.message;
+  }
+  btn.disabled=false; btn.textContent='⚡ ربط وتوليد كود الاقتران';
+}
+function showCode(code, number){
+  $('form').style.display='none'; $('result').style.display='block';
+  $('code').textContent = code.length===8 ? code.slice(0,4)+'-'+code.slice(4) : code;
+  $('ok').style.display='none';
+  let left=120; const fg=$('fg'), C=471;
+  clearInterval(tmr);
+  tmr=setInterval(()=>{
+    left--; $('tt').textContent=left;
+    fg.style.strokeDashoffset = C*(1-left/120);  // الدائرة بتتمسح تدريجياً
+    if(API && left%3===0) fetch(API+'/api/status?number='+number).then(r=>r.json()).then(d=>{ if(d.linked) linked() }).catch(()=>{});
+    if(left<=0){ clearInterval(tmr); $('code').textContent='انتهى الكود'; $('cpBtn').style.display='none';
+      setTimeout(()=>{ $('result').style.display='none'; $('form').style.display='block'; $('cpBtn').style.display='block'; fg.style.strokeDashoffset=0; $('tt').textContent=120; },2500) }
+  },1000);
+  fg.style.transition='stroke-dashoffset 1s linear';
+}
+function linked(){ clearInterval(tmr); $('ok').style.display='block'; }
+function copyCode(){
+  const c=$('code').textContent.replace('-','');
+  navigator.clipboard.writeText(c).then(()=>{ $('cpBtn').textContent='✅ اتنسخ'; setTimeout(()=>$('cpBtn').textContent='📋 نسخ الكود',1500) });
+}
+
+/* ===== الذكاء ===== */
+const KB=[
+ [/^(السلام|سلام|مرحبا|مرحباً|اهلا|أهلا|هاي|هلا)/,'وعليكم السلام 👋 كيف أقدر أساعدك؟'],
+ [/ربط|تنصيب|كيف/,'اكتب رقمك في صفحة التنصيب، اضغط ربط، وبعدين أدخل الكود في واتساب ← الأجهزة المرتبطة ← ربط برقم الهاتف.'],
+ [/كود|الكود/,'الكود بيتولد بعد ما تكتب رقمك وتضغط ربط. عندك دقيقتين تدخله في واتساب، ولو انتهى اطلب كود جديد.'],
+ [/ما شغال|مش شغال|خطأ|تعذر|غلط|مشكلة/,'تأكد إنك دخلت الكود في أقل من دقيقتين، والرقم من غير صفر. لو استمرت المشكلة ابعتها من صفحة الدعم.'],
+ [/مجاني|سعر|فلوس|تكلفة|بكم/,'التنصيب مجاني ✨'],
+ [/اوامر|أوامر|امر|أمر/,'اكتب .اوامر في البوت عشان تشوف قايمة الأقسام.'],
+ [/ريكو|اسمك|مين انت|انت مين|بوت/,'أنا RICO AI، مساعد منصة RICO BOT.'],
+ [/دعم|بلاغ|تواصل/,'اكتب مشكلتك في صفحة الدعم، وبنرد عليك في أقرب وقت.'],
+];
+const FALLBACK='ما فهمتش سؤالك بالظبط. جرّب تكتب: ربط، كود، أوامر، مجاني، أو اكتب مشكلتك في صفحة الدعم.';
+function localAnswer(text){
+  const m = KB.find(k => k[0].test(text.trim()));
+  return m ? m[1] : FALLBACK;
+}
+async function ask(t){
+  const q=$('q'); const text=t||q.value.trim(); if(!text) return; q.value='';
+  add(text,'me');
+  add('...','bot');
+  let reply=null;
+  if(API){
+    try{
+      const r=await fetch(API+'/api/ai',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});
+      const d=await r.json();
+      if(r.ok && d.reply) reply=d.reply;
+    }catch(e){}
+  }
+  if(!reply) reply=localAnswer(text);
+  $('chat').lastChild.remove();
+  add(reply,'bot');
+}
+function add(t,w){ const d=document.createElement('div'); d.className='msg '+w; d.textContent=t; $('chat').appendChild(d); $('chat').scrollTop=1e9 }
+
+/* ===== الألعاب ===== */
+function startXO(){
+  let b=Array(9).fill(''),over=false; $('gmsg').textContent='دورك (X)';
+  const L=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+  const win=p=>L.some(l=>l.every(i=>b[i]===p));
+  const draw=()=>{ $('gArea').innerHTML='<div class="board">'+b.map((v,i)=>`<div class="cell ${v}" onclick="window.mv(${i})">${v}</div>`).join('')+'</div>' };
+  const best=()=>{ for(const p of['O','X']) for(const l of L){ const e=l.filter(i=>!b[i]), m=l.filter(i=>b[i]===p); if(m.length===2&&e.length===1) return e[0] }
+    if(!b[4]) return 4; const f=b.map((v,i)=>v?null:i).filter(i=>i!==null); return f[Math.floor(Math.random()*f.length)] };
+  window.mv=i=>{ if(over||b[i]) return; b[i]='X';
+    if(win('X')){over=true;$('gmsg').textContent='🎉 كسبت!';return draw()}
+    if(b.every(v=>v)){over=true;$('gmsg').textContent='تعادل 🤝';return draw()}
+    b[best()]='O';
+    if(win('O')){over=true;$('gmsg').textContent='البوت كسب 😎'} else if(b.every(v=>v)){over=true;$('gmsg').textContent='تعادل 🤝'}
+    draw() };
+  draw();
+}
+function startRPS(){
+  $('gmsg').textContent='اختار';
+  $('gArea').innerHTML='<div class="rps"><button onclick="rps(0)">✊</button><button onclick="rps(1)">✋</button><button onclick="rps(2)">✌️</button></div>';
+}
+function rps(m){
+  const e=['✊','✋','✌️'], b=Math.floor(Math.random()*3);
+  $('gmsg').textContent = `${e[m]} ضد ${e[b]} — ` + (m===b?'تعادل 🤝':(m-b+3)%3===1?'كسبت 🎉':'البوت كسب 😎');
+}
+
+/* ===== الدعم ===== */
+async function sendSupport(){
+  const msg=$('sp').value.trim(); if(!msg) return;
+  if(API) try{ await fetch(API+'/api/support',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({msg,contact:$('ct').value})}) }catch(e){}
+  $('spOk').style.display='block'; $('sp').value='';
+}
+
+/* ===== لوحة المطور ===== */
+let maintOn = false;
+const B = API || '';
+
+async function dev(path, opts = {}){
+  const r = await fetch(B + path, { credentials: 'include', headers: { 'Content-Type': 'application/json' }, ...opts });
+  const d = await r.json().catch(() => ({}));
+  if(r.status === 401){ showLogin(); throw new Error(d.message || 'سجل دخول من جديد'); }
+  if(!r.ok) throw new Error(d.message || 'فشل الطلب');
+  return d;
+}
+function showLogin(){ $('devLogin').style.display = 'block'; $('devPanel').style.display = 'none'; }
+function showPanel(){ $('devLogin').style.display = 'none'; $('devPanel').style.display = 'block'; }
+function devMsg(t){ $('devErr').textContent = t; }
+function fillList(el, rows){
+  el.innerHTML = '';
+  rows.forEach(r => { const d = document.createElement('div'); d.style.padding = '6px 0'; d.textContent = r; el.appendChild(d); });
+  if(!rows.length) el.textContent = 'ما فيش بيانات';
+}
+
+async function devLogin(){
+  devMsg('');
+  try{
+    await dev('/api/developer/login', { method: 'POST', body: JSON.stringify({ password: $('devPass').value }) });
+    $('devPass').value = '';
+    showPanel(); loadStats(); loadNumbers();
+  }catch(e){ devMsg(e.message); }
+}
+async function devLogout(){
+  try{ await dev('/api/developer/logout', { method: 'POST' }); }catch(e){}
+  showLogin();
+}
+async function loadStats(){
+  try{
+    const d = await dev('/api/developer/stats');
+    $('dUsers').textContent = d.users; $('dConn').textContent = d.connected; $('dFail').textContent = d.failed;
+    $('dLimit').textContent = 'الحد الحالي: ' + d.limit + ' — المحظورين: ' + d.banned;
+    maintOn = d.maintenance;
+    $('dMaint').textContent = maintOn ? 'إيقاف الصيانة' : 'تشغيل الصيانة';
+  }catch(e){ devMsg(e.message); }
+}
+async function setLimit(){
+  devMsg('');
+  try{ await dev('/api/developer/limit', { method: 'POST', body: JSON.stringify({ limit: Number($('dLimitIn').value) }) }); $('dLimitIn').value = ''; loadStats(); }
+  catch(e){ devMsg(e.message); }
+}
+async function adjust(delta){
+  devMsg('');
+  try{ await dev('/api/developer/adjust', { method: 'POST', body: JSON.stringify({ delta }) }); loadStats(); }
+  catch(e){ devMsg(e.message); }
+}
+async function toggleMaint(){
+  devMsg('');
+  try{ await dev('/api/developer/maintenance', { method: 'POST', body: JSON.stringify({ on: !maintOn }) }); loadStats(); }
+  catch(e){ devMsg(e.message); }
+}
+async function banAct(kind){
+  devMsg('');
+  const phone = $('dPhone').value.replace(/\D/g, '');
+  if(!phone){ devMsg('اكتب الرقم الأول'); return; }
+  try{ await dev('/api/developer/' + kind, { method: 'POST', body: JSON.stringify({ phone }) }); $('dPhone').value = ''; devMsg('تم'); loadStats(); loadNumbers(); }
+  catch(e){ devMsg(e.message); }
+}
+async function announce(){
+  devMsg(''); $('dAnnOk').textContent = '';
+  const announcement = $('dAnn').value.trim();
+  if(!announcement){ devMsg('اكتب الإعلان'); return; }
+  try{
+    const d = await dev('/api/developer/announce', { method: 'POST', body: JSON.stringify({ announcement }) });
+    $('dAnnOk').textContent = 'اتبعت لـ ' + d.sent + ' رقم';
+    $('dAnn').value = '';
+  }catch(e){ devMsg(e.message); }
+}
+async function loadCmds(period){
+  devMsg('');
+  try{
+    const rows = await dev('/api/developer/commands?period=' + period);
+    fillList($('dCmds'), rows.map(([cmd, n]) => cmd + ' — ' + n));
+  }catch(e){ devMsg(e.message); }
+}
+async function loadNumbers(){
+  devMsg('');
+  try{
+    const rows = await dev('/api/developer/numbers');
+    fillList($('dNums'), rows.map(x => x.number + ' — ' + x.status + (x.banned ? ' (محظور)' : '')));
+  }catch(e){ devMsg(e.message); }
+}
+</script>
+</body>
+  </html>
