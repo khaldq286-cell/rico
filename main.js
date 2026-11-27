@@ -35,7 +35,6 @@ const WELCOME_TEXT =
   "── ⋅ ⋅ ── 🪻 ── ⋅ ⋅ ──\n\n" +
   "البوت شغال دلوقتي 🎉\n" +
   "اكتب *جرب* أو *.اوامر* عشان تشوف الأقسام\n\n" +
-  "📢 تابع قناة RICO BOT على واتساب:\n" + CHANNEL_LINK + "\n\n" +
   "── ⋅ ⋅ ── 🪻 ── ⋅ ⋅ ──\n" +
   "> ⦂ RICO BOT ╷";
 
@@ -181,8 +180,7 @@ const menuPlugin = {
       return ctx.reply(
         `*⪩ مرحبا بك في ريكو بوت ↯ •*\n${line}\n\n` +
         `*『 اختر قسم من الأقسام الآتية 』*\n\n${list}\n\n${line}\n` +
-        `اكتب .اوامر ورقم القسم، مثال: .اوامر 1\n\n` +
-        `📢 قناتنا: ${CHANNEL_LINK}`
+        `اكتب .اوامر ورقم القسم، مثال: .اوامر 1`
       );
     }
 
@@ -202,6 +200,13 @@ const menuPlugin = {
 // إضافات مدمجة: القائمة وأوامر المطور
 // dev: true  = للمطورين بس (RICO_ADMIN_NUMBERS)، لأنها بتأثر على المنصة كلها
 const builtinPlugins = [
+  {
+    name: "greeting",
+    match: (text, ctx) => !ctx.isGroup && !ctx.msg.key.fromMe && /^(ال)?سلام/.test(text),
+    run: async ctx => {
+      await ctx.reply("وعليكم السلام ورحمة الله 👋");
+    }
+  },
   menuPlugin,
   {
     name: "admin-stats",
@@ -290,6 +295,7 @@ async function loadPlugins() {
   const names = plugins.filter(p => p.legacy).flatMap(p => p.command);
   const modern = plugins.filter(p => !p.legacy && p.file).flatMap(p => p.commands || []);
   console.log("PLUGINS LOADED", plugins.length, "| LEGACY COMMANDS:", names.length, "| NEW COMMANDS:", modern.length);
+  console.log("AUTO-REPLY PLUGINS:", plugins.filter(p => p.auto).length);
   console.log("COMMANDS:", [...names, ...modern].join(", "));
 }
 
@@ -442,7 +448,7 @@ async function handleIncoming(sock, { messages, type }) {
     }
 
     // ما في أمر مطابق: نجرب الرد التلقائي (مش على رسائلك انت)
-    if (!handled && !m.key.fromMe) {
+    if (!handled && (!m.key.fromMe || isSelfChat)) {
       for (const plugin of plugins) {
         if (!plugin.auto) continue;
         try {
