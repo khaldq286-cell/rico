@@ -28,7 +28,7 @@ const AI_SYSTEM = "أنت RICO AI، مساعد لمنصة RICO BOT. اتكلم �
 // قناة RICO BOT: رسائل البوت بتظهر كأنها معاد توجيهها من القناة
 const CHANNEL_LINK = "https://whatsapp.com/channel/0029VbEATWdHgZWfwMtoip0V";
 const CHANNEL_CODE = "0029VbEATWdHgZWfwMtoip0V";
-const BUILD = "r5-menu"; // علامة النسخة: بتظهر في اللوغ
+const BUILD = "r6-menu"; // علامة النسخة: بتظهر في اللوغ
 const CHANNEL_NAME = "RICO BOT";
 
 // أرقام المطورين (على مستوى المنصة كلها)
@@ -155,17 +155,18 @@ const CATEGORY_NAMES = {
   fun: "المرح",
   islam: "الإسلام",
   logo: "اللوغو",
+  edit: "الايديت",
   owner: "المطور",
   other: "أخرى"
 };
 
 // الأقسام المتفق عليها: الأمر بيدخل القسم بالاسم، بغض النظر عن فولدر الملف
-const SECTION_ORDER = ["admins", "games", "ai", "logo", "islam", "owner", "other"];
+const SECTION_ORDER = ["admins", "games", "ai", "logo", "islam", "edit", "owner", "other"];
 const COMMAND_SECTIONS = {};
 const addSection = (key, names) => names.forEach(n => (COMMAND_SECTIONS[n] = key));
 
 addSection("admins", [
-  "ايديت", "ترقية", "انزال", "ترحيب", "وداع", "كتم", "فك الكتم", "مانع",
+  "ترقية", "انزال", "ترحيب", "وداع", "كتم", "فك الكتم", "مانع",
   "قبول طلبات الانضمام", "رفض الطلبات الانضمام", "اضافة حد", "زيادة الحد",
   "قفل", "فتح", "طرد", "رابط", "منشن", "تحذيرات"
 ]);
@@ -175,16 +176,17 @@ addSection("games", [
 ]);
 addSection("ai", ["ai"]);
 addSection("logo", ["لوجو", "لوغو", "logo"]);
+addSection("edit", ["ايديت", "edit"]);
 
 // القائمة الرئيسية: العنوان فوق والأقسام كل واحد في سطر
-const MENU_SECTIONS = [".ادمن", ".اسلام", ".لوجو", ".ai", ".edit", ".العاب"];
+const MENU_SECTIONS = [".اسلام", ".ادمن", ".العاب", ".سرعة (سرعة استجابة البوت)", ".لوجو", ".ai", ".ايديت"];
 
 function menuHeader() {
-  return `*اخــــتر قـسم مـن اقــسامRICO BOT 👑*\n` + MENU_SECTIONS.join("\n");
+  return `👑RICO BOT👑\nاخـتر قـسم  مـن الاقـــسام الاتيـة\n` + MENU_SECTIONS.join("\n");
 }
 
-// رسالة الترحيب بعد ما الرقم يتنصب: نفس شكل القائمة
-const welcomeText = () => menuHeader();
+// رسالة الترحيب بعد ما الرقم يتنصب
+const welcomeText = () => "مـرحـبا بك فـيRICO BOT جـرب اڪـتب(.اوامر)";
 
 const menuPlugin = {
   name: "menu",
@@ -192,6 +194,37 @@ const menuPlugin = {
   commands: ["اوامر", "menu", "قائمة"],
   run: async ctx => ctx.reply(menuHeader())
 };
+
+const SECTION_ALIASES = {
+  "ادمن": "admins", "الادمن": "admins", "admin": "admins",
+  "اسلام": "islam", "الاسلام": "islam",
+  "العاب": "games", "الالعاب": "games",
+  "لوجو": "logo", "لوغو": "logo", "logo": "logo"
+};
+
+// بديل للأقسام: لو ما في plugin رد على (.ادمن مثلاً) نعرض أوامر القسم من الملفات المحملة
+const sectionFallback = {
+  name: "section-fallback",
+  fallback: true,
+  run: async ctx => {
+    if (!ctx.hasPrefix) return false;
+    const key = SECTION_ALIASES[ctx.cmdName];
+    if (!key) return false;
+
+    const title = CATEGORY_NAMES[key] || key;
+    const sec = buildSections(true, ctx.isDev).find(x => x.key === key);
+    if (!sec || !sec.cmds.length) {
+      await ctx.reply(`قسم ${title}: ما في أوامر محملة فيهو حالياً.`);
+      return true;
+    }
+    const list = sec.cmds.map(c => `.${c.name}${c.admin ? " 🔒" : ""}`).join("\n");
+    await ctx.reply(`*👑 ${title} 👑*\n${list}`);
+    return true;
+  }
+};
+
+const installCooldown = new Map(); // sender -> وقت آخر طلب تنصيب
+const toLatinDigits = v => String(v).replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d));
 
 // إضافات مدمجة: القائمة وأوامر المطور
 // dev: true  = للمطورين بس (RICO_ADMIN_NUMBERS)، لأنها بتأثر على المنصة كلها
@@ -204,6 +237,58 @@ const builtinPlugins = [
     }
   },
   menuPlugin,
+  {
+    name: "speed",
+    category: "other",
+    commands: ["سرعة"],
+    run: async ctx => {
+      const t0 = Date.now();
+      const probe = await ctx.sock.sendMessage(ctx.jid, { text: "⚡ ..." }, { quoted: ctx.msg });
+      const text = `⚡ سرعة الاستجابة: ${Date.now() - t0}ms`;
+      try {
+        await ctx.sock.sendMessage(ctx.jid, { text, edit: probe.key });
+      } catch {
+        await ctx.reply(text);
+      }
+    }
+  },
+  {
+    name: "install",
+    category: "other",
+    match: text => /^[.!\/#]تنصيب(\s|$)/.test(text),
+    run: async ctx => {
+      if (ctx.isGroup) {
+        return ctx.reply("ابعت الأمر في الخاص عشان الكود ما يظهر للناس.");
+      }
+
+      const digits = toLatinDigits(ctx.args.join("")).replace(/\D/g, "");
+      if (!digits) return ctx.reply("اكتب رقمك\nمثال\n.تنصيب 249×××××××××");
+      if (digits.startsWith("0") || digits.length < 10 || digits.length > 15) {
+        return ctx.reply("الرقم غير صحيح، اكتبو بمفتاح الدولة من غير صفر ومن غير +\nمثال\n.تنصيب 249×××××××××");
+      }
+
+      // حماية من الإزعاج: طلب واحد كل دقيقة لكل شخص (صاحب البوت مستثنى)
+      const wait = Math.ceil(((installCooldown.get(ctx.sender) || 0) + 60000 - Date.now()) / 1000);
+      if (!ctx.isAdmin && wait > 0) return ctx.reply(`استنى ${wait} ثانية وجرب تاني.`);
+      installCooldown.set(ctx.sender, Date.now());
+      if (installCooldown.size > 1000) installCooldown.clear();
+
+      await ctx.reply("⏳ جاري توليد الكود...");
+      try {
+        const code = await pairNumber(digits);
+        const shown = code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
+        await ctx.reply("واتساب ← الأجهزة المرتبطة ← ربط برقم الهاتف، وأدخل الكود دا خلال دقيقتين 👇");
+        await ctx.sock.sendMessage(ctx.jid, { text: shown });
+      } catch (e) {
+        if (e instanceof PairError) return ctx.reply(e.message);
+        console.error("PAIR ERROR", e.message);
+        db.failedConnections++;
+        saveDatabase();
+        await ctx.reply("تعذر توليد الكود، حاول مرة تانية");
+      }
+    }
+  },
+  sectionFallback,
   {
     name: "admin-stats",
     admin: true,
@@ -408,7 +493,7 @@ async function handleIncoming(sock, { messages, type }) {
     if (hasPrefix) recordCommand(cmdName);
 
     const reply = t => sock.sendMessage(jid, { text: t }, { quoted: m });
-    const ctx = { sock, jid, msg: m, text, sender, args, isAdmin, isOwner, isDev, isGroup, isSelfChat, reply };
+    const ctx = { sock, jid, msg: m, text, sender, args, cmdName, hasPrefix, isAdmin, isOwner, isDev, isGroup, isSelfChat, reply };
 
     // شكل الفريمورك القديم: m.chat و m.reply و m.mentionedJid
     const legacyM = {
@@ -424,7 +509,7 @@ async function handleIncoming(sock, { messages, type }) {
     let handled = false;
 
     for (const plugin of plugins) {
-      if (plugin.auto) continue; // الردود التلقائية بعد الأوامر
+      if (plugin.auto || plugin.fallback) continue; // الردود التلقائية والبدائل بعد الأوامر
 
       if (plugin.legacy) {
         // نطابق الأمر كامل (حتى لو أكتر من كلمة) مش بس أول كلمة
@@ -469,6 +554,18 @@ async function handleIncoming(sock, { messages, type }) {
         console.error("PLUGIN RUN ERROR", plugin.name, e.message);
       }
       break;
+    }
+
+    // ما في plugin رد: نجرب بدائل الأقسام (.ادمن، .لوجو...)
+    if (!handled) {
+      for (const plugin of plugins) {
+        if (!plugin.fallback) continue;
+        try {
+          if (await plugin.run(ctx)) { handled = true; break; }
+        } catch (e) {
+          console.error("FALLBACK ERROR", plugin.name, e.message);
+        }
+      }
     }
 
     // ما في أمر مطابق: نجرب الرد التلقائي (مش على رسائلك انت)
@@ -528,6 +625,34 @@ async function createSocket(phone) {
   return sock;
 }
 
+const welcoming = new Set();
+
+// رسالة الترحيب: بنعلّم الرقم "اترحب بيهو" بعد ما الرسالة تتبعت فعلاً، وبنعيد المحاولة
+// لأنو واتساب بيقفل الاتصال بعد الربط مباشرة ويرجع يفتحو
+async function sendWelcome(phone, sock) {
+  if (db.welcomed.includes(phone) || welcoming.has(phone)) return;
+  welcoming.add(phone);
+  try {
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      await sleep(attempt === 1 ? 3000 : 5000);
+      const cur = sessions.get(phone);
+      if (!cur || cur.sock !== sock) return; // السوكت اتبدل، الـ open الجديد بيكمل
+      try {
+        await sock.sendMessage(stripDevice(sock.user?.id) || `${phone}@s.whatsapp.net`, { text: welcomeText() });
+        db.welcomed.push(phone);
+        db.totalConnections++;
+        saveDatabase();
+        console.log("WELCOME SENT", phone);
+        return;
+      } catch (e) {
+        console.error("WELCOME ERROR", phone, attempt, e.message);
+      }
+    }
+  } finally {
+    welcoming.delete(phone);
+  }
+}
+
 function attachConnectionEvents(phone, sock) {
   sock.ev.on("connection.update", update => {
     const current = sessions.get(phone);
@@ -552,16 +677,7 @@ function attachConnectionEvents(phone, sock) {
 
       (async () => {
         await resolveChannel(sock);
-
-        // رسالة ترحيب مرة واحدة بس لكل رقم
-        if (!db.welcomed.includes(phone)) {
-          db.welcomed.push(phone);
-          db.totalConnections++;
-          saveDatabase();
-          await sleep(1500);
-          await sock.sendMessage(`${phone}@s.whatsapp.net`, { text: welcomeText() })
-            .catch(e => console.error("WELCOME ERROR", phone, e.message));
-        }
+        await sendWelcome(phone, sock);
       })().catch(e => console.error("OPEN HANDLER ERROR", phone, e.message));
       return;
     }
@@ -632,6 +748,52 @@ function destroySession(phone, removeFiles) {
   if (removeFiles) {
     fs.rmSync(sessionPath(phone), { recursive: true, force: true });
   }
+}
+
+class PairError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+// يولد كود الاقتران لرقم (بيستخدمه الـ API وأمر .تنصيب)
+async function pairNumber(phone) {
+  if (!isValidPhone(phone)) throw new PairError(400, "الرقم غير صحيح");
+  if (db.maintenance) throw new PairError(503, "السيرفر في وضع الصيانة حالياً");
+  if (db.bannedUsers.includes(phone)) throw new PairError(403, "الرقم محظور");
+  if (isLinked(phone)) throw new PairError(409, "الرقم مرتبط بالفعل");
+  if (!sessions.has(phone) && sessions.size >= effectiveLimit()) {
+    throw new PairError(429, "وصلنا للحد الأقصى من التنصيبات");
+  }
+
+  // ربط جديد: نسمح برسالة ترحيب جديدة
+  if (db.welcomed.includes(phone)) {
+    db.welcomed = db.welcomed.filter(p => p !== phone);
+    saveDatabase();
+  }
+
+  await startSession(phone, "pending");
+  await sleep(2500);
+
+  const sock = sessions.get(phone)?.sock;
+  if (!sock) throw new Error("session lost");
+
+  const code = await sock.requestPairingCode(phone);
+  console.log("PAIR CODE GENERATED", phone, code);
+
+  const current = sessions.get(phone);
+  if (current?.sock === sock) {
+    current.pairTimer = setTimeout(() => {
+      if (sessions.get(phone)?.status !== "linked") {
+        console.log("PAIR TIMEOUT", phone);
+        db.failedConnections++;
+        saveDatabase();
+        destroySession(phone, true);
+      }
+    }, PAIRING_TIMEOUT_MS);
+  }
+  return code;
 }
 
 // بعد أي إعادة تشغيل للسيرفر: كل رقم كان مربوط يرجع تلقائي من غير ما صاحبه يعمل حاجة
@@ -742,46 +904,12 @@ app.get("/api/pair/status", (req, res) => {
 app.post("/api/pair", async (req, res) => {
   try {
     const phone = cleanPhone(req.body?.phone || req.body?.number);
-    if (!isValidPhone(phone)) {
-      return res.status(400).json({ success: false, message: "الرقم غير صحيح" });
-    }
-    if (db.maintenance) {
-      return res.status(503).json({ success: false, message: "السيرفر في وضع الصيانة حالياً" });
-    }
-    if (db.bannedUsers.includes(phone)) {
-      return res.status(403).json({ success: false, message: "الرقم محظور" });
-    }
-    if (isLinked(phone)) {
-      return res.status(409).json({ success: false, message: "الرقم مرتبط بالفعل" });
-    }
-    if (!sessions.has(phone) && sessions.size >= effectiveLimit()) {
-      return res.status(429).json({ success: false, message: "وصلنا للحد الأقصى من التنصيبات" });
-    }
-
-    await startSession(phone, "pending");
-    await sleep(2500);
-
-    const sock = sessions.get(phone)?.sock;
-    if (!sock) throw new Error("session lost");
-
-    const code = await sock.requestPairingCode(phone);
-    console.log("PAIR CODE GENERATED", phone, code);
-
-    const current = sessions.get(phone);
-    if (current?.sock === sock) {
-      current.pairTimer = setTimeout(() => {
-        if (sessions.get(phone)?.status !== "linked") {
-          console.log("PAIR TIMEOUT", phone);
-          db.failedConnections++;
-          saveDatabase();
-          destroySession(phone, true);
-        }
-      }, PAIRING_TIMEOUT_MS);
-    }
-
+    const code = await pairNumber(phone);
     res.json({ success: true, code });
-
   } catch (e) {
+    if (e instanceof PairError) {
+      return res.status(e.status).json({ success: false, message: e.message });
+    }
     console.error("PAIR ERROR", e.message);
     db.failedConnections++;
     saveDatabase();
