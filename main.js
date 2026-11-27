@@ -240,6 +240,12 @@ function walk(dir) {
   return out;
 }
 
+// القسم من اسم الفولدر: plugins/games/xo.js => games (لو الملف ما حدد category)
+function folderCategory(full) {
+  const parts = path.relative(PLUGINS_DIR, full).split(path.sep);
+  return parts.length > 1 ? parts[0].toLowerCase() : "other";
+}
+
 // يدعم شكلين:
 // 1) الفريمورك القديم: export default handler مع handler.command
 // 2) الشكل الجديد: { name, commands?, match?, run }  أو مصفوفة منهم
@@ -268,12 +274,12 @@ async function loadPlugins() {
             handler: p,
             command: [].concat(p.command || []).map(c => String(c).toLowerCase()),
             usage: [].concat(p.usage || p.command || []).map(String),
-            category: p.category || "other",
+            category: p.category || folderCategory(full),
             admin: p.admin,
             group: p.group
           });
         } else if (p && typeof p.run === "function") {
-          plugins.push({ file: full, ...p });
+          plugins.push({ file: full, ...p, category: p.category || folderCategory(full) });
         }
       }
     } catch (e) {
