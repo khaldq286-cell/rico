@@ -209,7 +209,7 @@ function menuHeader(sections) {
   const icons = ["🔷", "🧧", "⚜", "🔶", "🪻", "🌙", "👑", "🛡️", "📌"];
   const rows = sections.map((s, i) => {
     const last = i === sections.length - 1;
-    return `> ${last ? "└" : "├"}─ ${icons[i % icons.length]} *${s.title}* (${s.cmds.length})`;
+    return `> ${last ? "└" : "├"}─ ${icons[i % icons.length]} *${s.title}*`;
   });
   const cmds = [".ادمن", ".العاب", ".اسلام", ".لوجو", ".ai", ".edit"];
   return (
@@ -326,7 +326,21 @@ const menuPlugin = {
     const arg = ctx.args[0];
     const line = "── ⋅ ⋅ ── 🪻 ── ⋅ ⋅ ──";
 
-    if (!arg) return ctx.reply(`${menuHeader(sections)}\n_نسخة: ${BUILD}_`);
+    if (!arg) {
+      // القائمة بصورة البوت (البروفايل) + منشن للمستخدم اللي طلبها
+      const userJid = `${ctx.sender}@s.whatsapp.net`;
+      const caption = `${menuHeader(sections)}\n👤 @${ctx.sender}\n_نسخة: ${BUILD}_`;
+      const pic = await getProfilePic(ctx.sock, [stripDevice(ctx.sock.user?.id)]);
+      try {
+        if (pic) {
+          return await ctx.sock.sendMessage(ctx.jid, { image: { url: pic }, caption, mentions: [userJid] }, { quoted: ctx.msg });
+        }
+        return await ctx.sock.sendMessage(ctx.jid, { text: caption, mentions: [userJid] }, { quoted: ctx.msg });
+      } catch (e) {
+        console.error("MENU PIC ERROR", e.message);
+        return ctx.reply(caption);
+      }
+    }
 
     const sec = sections[Number(arg) - 1] || sections.find(s => s.key === arg || s.title === arg);
     if (!sec) return ctx.reply("القسم ده مش موجود، اكتب .اوامر عشان تشوف الأقسام.");
