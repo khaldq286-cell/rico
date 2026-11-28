@@ -182,11 +182,19 @@ const CATEGORY_NAMES = {
   islam: "الإسلام",
   logo: "اللوغو",
   owner: "المطور",
+  info: "المعلومات",
+  replies: "الردود",
   other: "أخرى"
 };
 
 // الأقسام المتفق عليها: الأمر بيدخل القسم بالاسم، بغض النظر عن فولدر الملف
-const SECTION_ORDER = ["admins", "games", "ai", "logo", "islam", "owner", "other"];
+const SECTION_ORDER = ["admins", "games", "replies", "info", "tools", "ai", "logo", "islam", "owner", "other"];
+
+// اسم الأمر اللي بيظهر تحت "الأقسام" في القائمة لكل قسم
+const SECTION_CMD = {
+  admins: "ادمن", games: "العاب", replies: "الردود", info: "معلومات", tools: "ادوات",
+  islam: "اسلام", logo: "لوجو", ai: "ai", edit: "edit"
+};
 const COMMAND_SECTIONS = {};
 const addSection = (key, names) => names.forEach(n => (COMMAND_SECTIONS[n] = key));
 
@@ -197,7 +205,7 @@ addSection("admins", [
 ]);
 addSection("games", [
   "العاب", "علم", "تفكيك", "تركيب", "سؤال", "لغز", "تخمين", "تقييم",
-  "زواج", "نقاط", "متصدرين", "متجر", "شراء"
+  "زواج", "نقاط", "متصدرين", "متجر", "شراء", "نكتة", "حكمة"
 ]);
 addSection("ai", ["ai"]);
 addSection("logo", ["لوجو", "لوغو", "logo"]);
@@ -211,7 +219,7 @@ function menuHeader(sections) {
     const last = i === sections.length - 1;
     return `> ${last ? "└" : "├"}─ ${icons[i % icons.length]} *${s.title}*`;
   });
-  const cmds = [".ادمن", ".العاب", ".اسلام", ".لوجو", ".ai", ".edit"];
+  const cmds = sections.map(s => SECTION_CMD[s.key]).filter(Boolean).map(c => "." + c);
   return (
     `━━ ╼╃ ⌬〔 ⦿⃟RICO BOT 〕⌬ ╾✦ ━━\n` +
     `   ✦ *اخـــــتار قـــسم* ✦\n` +
@@ -362,7 +370,8 @@ const SECTION_ALIASES = {
   "اسلام": "islam", "الاسلام": "islam",
   "العاب": "games", "الالعاب": "games",
   "لوجو": "logo", "لوغو": "logo", "logo": "logo",
-  "ai": "ai", "ذكاء": "ai", "ايديت": "edit", "المطور": "owner"
+  "ai": "ai", "ذكاء": "ai", "ايديت": "edit", "المطور": "owner",
+  "مرح": "games", "ادوات": "tools", "الادوات": "tools"
 };
 
 const sectionFallback = {
@@ -415,6 +424,136 @@ const installPlugin = {
   }
 };
 
+/* ---------- الأقسام الجديدة: الحالة والمعلومات، المرح، الأدوات ---------- */
+
+const BOT_STARTED = Date.now();
+const fmtUptime = ms => {
+  const s = Math.floor(ms / 1000);
+  return `${Math.floor(s / 3600)} س ${Math.floor((s % 3600) / 60)} د ${s % 60} ث`;
+};
+const firstWordOf = text => String(text || "").trim().split(/\s+/)[0].replace(/^[.!\/#]/, "").toLowerCase();
+
+const infoPlugin = {
+  name: "info",
+  category: "info",
+  commands: ["حالة", "معلومات"],
+  run: async ctx => {
+    const first = firstWordOf(ctx.text);
+    if (first === "حالة") {
+      return ctx.reply(
+        `━━ ╼╃ ⌬〔 حالة البوت 〕⌬ ╾✦ ━━\n` +
+        `> ├─ ⏳ التشغيل : ${fmtUptime(Date.now() - BOT_STARTED)}\n` +
+        `> ├─ 📶 الأرقام المتصلة : ${connectedCount()}\n` +
+        `> ├─ 🧮 الحد الأقصى : ${effectiveLimit()}\n` +
+        `> ├─ 🛠 الصيانة : ${db.maintenance ? "⛔ مفعّلة" : "✅ متوقفة"}\n` +
+        `> └─ 🔖 النسخة : ${BUILD}\n` +
+        `╾❖ ━━`
+      );
+    }
+    const sections = buildSections(true, false);
+    const cmdCount = sections.reduce((n, s) => n + s.cmds.length, 0);
+    return ctx.reply(
+      `━━ ╼╃ ⌬〔 معلومات البوت 〕⌬ ╾✦ ━━\n` +
+      `> ├─ 🤖 الاسم : RICO BOT\n` +
+      `> ├─ 👨‍💻 المطور : 𝑹𝑰𝑪𝑶\n` +
+      `> ├─ 📂 الأقسام : ${sections.length}\n` +
+      `> ├─ 👁️‍🗨️ الأوامر : ${cmdCount}\n` +
+      `> └─ 🔖 النسخة : ${BUILD}\n` +
+      `╾❖ ━━`
+    );
+  }
+};
+
+const JOKES = [
+  "ليه الكمبيوتر ما بيقدر ينام؟ لأنو دايماً عندو شغل مفتوح 💻",
+  "واحد سأل صاحبو: إنت ليه دايماً متأخر؟ قال: الساعة دايماً ماشة قدامي ⏰",
+  "قالوا للسمكة: إنتي ليه ساكتة؟ قالت: أنا في الميّة وما عندي كلام 🐟"
+];
+const QUOTES = [
+  "الصبر مفتاح الفرج.",
+  "اللي بدور يلقى، والجد ما بضيع.",
+  "خليك طيب، والدنيا بتمشي معاك.",
+  "القراية نور، والكلام الحلو صدقة."
+];
+const pickRandom = arr => arr[Math.floor(Math.random() * arr.length)];
+
+const funPlugin = {
+  name: "fun",
+  category: "games",
+  commands: ["نكتة", "حكمة"],
+  run: async ctx => {
+    const first = firstWordOf(ctx.text);
+    const text = first === "نكتة" ? pickRandom(JOKES) : pickRandom(QUOTES);
+    return ctx.reply(`*⪩ ${first === "نكتة" ? "نكتة" : "حكمة"} ↯ •*\n\n${text}\n\n> ⦂ RICO BOT ╷`);
+  }
+};
+
+const toolsPlugin = {
+  name: "tools",
+  category: "tools",
+  commands: ["وقت", "حاسبة"],
+  run: async ctx => {
+    const first = firstWordOf(ctx.text);
+    if (first === "وقت") {
+      const now = new Intl.DateTimeFormat("ar-SD", {
+        timeZone: "Africa/Khartoum", dateStyle: "full", timeStyle: "medium"
+      }).format(new Date());
+      return ctx.reply(`⏰ الوقت الآن في الخرطوم:\n${now}`);
+    }
+    // الحاسبة: أرقام وعمليات بسيطة بس، عشان ما ندخل أي كود غريب
+    const expr = String(ctx.text).trim().replace(/^\S+\s*/, "").replace(/\s+/g, "").slice(0, 60);
+    if (!expr) return ctx.reply("اكتب العملية بعد الأمر، مثال:\n.حاسبة 12*(3+4)");
+    if (!/^[0-9+\-*/().%]+$/.test(expr)) return ctx.reply("الحاسبة بتقبل أرقام وعمليات (+ - * / % و الأقواس) بس.");
+    try {
+      const result = Function(`"use strict"; return (${expr});`)();
+      if (typeof result !== "number" || !isFinite(result)) throw new Error("bad");
+      return ctx.reply(`🧮 ${expr} = *${result}*`);
+    } catch {
+      return ctx.reply("العملية دي ما مفهومة، تأكد من الأقواس والأرقام.");
+    }
+  }
+};
+
+// قسم الإسلام: بيستخدم plugins/Islam.js (الأذكار والأحاديث والسور)
+// الأوامر لازم تكون هنا عشان تظهر في الأقسام وفي .اوامر
+const islamPlugin = {
+  name: "islam",
+  category: "islam",
+  commands: ["اسلام", "اذكار", "اسماء", "حديث", "السور", "سورة", "اية"],
+  run: async ctx => {
+    const islam = require(path.join(__dirname, "plugins", "Islam.js"));
+    const handled = await islam.handle(ctx.sock, ctx.msg, { text: ctx.text, from: ctx.jid, prefix: "." });
+    if (!handled) await ctx.reply("اكتب .اسلام عشان تشوف أوامر القسم.");
+  }
+};
+
+// قسم الردود: ملف plugins/welcome.js (الردود التلقائية على الكلام العادي)
+// الأمر ده بس بيعرض الكلمات اللي البوت بيرد عليها، والتعديل بيتم في الملف نفسو
+const repliesPlugin = {
+  name: "replies",
+  category: "replies",
+  commands: ["الردود"],
+  run: async ctx => {
+    let mod;
+    try {
+      mod = require(path.join(__dirname, "plugins", "welcome.js"));
+    } catch (e) {
+      console.error("REPLIES LOAD ERROR", e.message);
+      return ctx.reply("ملف الردود ما قدرت أقراه الآن.");
+    }
+    const triggers = mod.replies.map(([keys]) => keys[0]);
+    const shown = triggers.slice(0, 40).map((t, i) => `> ${i + 1}. ${t}`).join("\n");
+    const more = triggers.length > 40 ? `\n> ... و${triggers.length - 40} كلمات تانية` : "";
+    return ctx.reply(
+      `━━ ╼╃ ⌬〔 الردود التلقائية 〕⌬ ╾✦ ━━\n` +
+      `> ├─ 📌 الحالة : ${mod.CONFIG.enabled ? "✅ شغالة" : "⛔ متوقفة"}\n` +
+      `> ├─ 👥 القروبات : ${mod.CONFIG.inGroups ? "✅ بترد" : "⛔ لا"}\n` +
+      `> └─ 🧩 مجموعات الكلام : ${mod.replies.length}\n` +
+      `╾❖ ━━\n${shown}${more}\n╾❖ ━━`
+    );
+  }
+};
+
 const builtinPlugins = [
   installPlugin,
   sectionFallback,
@@ -426,6 +565,11 @@ const builtinPlugins = [
     }
   },
   menuPlugin,
+  infoPlugin,
+  funPlugin,
+  repliesPlugin,
+  toolsPlugin,
+  islamPlugin,
   {
     name: "admin-stats",
     admin: true,
