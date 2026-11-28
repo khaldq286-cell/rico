@@ -28,7 +28,7 @@ const AI_SYSTEM = "أنت RICO AI، مساعد لمنصة RICO BOT. اتكلم �
 // قناة RICO BOT: رسائل البوت بتظهر كأنها معاد توجيهها من القناة
 const CHANNEL_LINK = "https://whatsapp.com/channel/0029VbEATWdHgZWfwMtoip0V";
 const CHANNEL_CODE = "0029VbEATWdHgZWfwMtoip0V";
-const BUILD = "r6-menu"; // علامة النسخة: بتظهر في اللوغ
+const BUILD = "r7-menu"; // علامة النسخة: بتظهر في اللوغ
 const CHANNEL_NAME = "RICO BOT";
 
 // أرقام المطورين (على مستوى المنصة كلها)
@@ -43,6 +43,32 @@ if (!ADMIN_CODE) {
 }
 
 fs.mkdirSync(SESSION_DIR, { recursive: true });
+
+// ملف numbers.json: قائمة الأرقام المربوطة. بعد أي تشغيل للسيرفر بنرجع كل رقم فيهو تلقائي.
+// (الرجوع التلقائي محتاج كمان فولدر sessions، عشان كده DATA_DIR لازم يكون على Disk دائم)
+const NUMBERS_FILE = path.join(DATA_DIR, "numbers.json");
+function loadRegistry() {
+  try {
+    const a = JSON.parse(fs.readFileSync(NUMBERS_FILE, "utf8"));
+    return Array.isArray(a) ? a.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+function saveRegistry(list) {
+  try {
+    fs.writeFileSync(NUMBERS_FILE, JSON.stringify([...new Set(list)], null, 2));
+  } catch (e) {
+    console.error("REGISTRY SAVE ERROR", e.message);
+  }
+}
+function registryAdd(phone) {
+  const list = loadRegistry();
+  if (!list.includes(phone)) saveRegistry([...list, phone]);
+}
+function registryRemove(phone) {
+  saveRegistry(loadRegistry().filter(p => p !== phone));
+}
 
 const logger = pino({ level: "silent" });
 const db = database.load();
@@ -63,6 +89,7 @@ global.db = db;
 
 const sessions = new Map();    // phone -> { sock, status, reconnects, persistent, pairTimer }
 const adminTokens = new Map(); // token -> expiresAt
+const seenMsgs = new Set();    // عشان نفس الرسالة ما تتنفذ مرتين (notify + append)
 
 /* ================= helpers ================= */
 
@@ -179,20 +206,78 @@ addSection("logo", ["لوجو", "لوغو", "logo"]);
 addSection("edit", ["ايديت", "edit"]);
 
 // القائمة الرئيسية: العنوان فوق والأقسام كل واحد في سطر
-const MENU_SECTIONS = [".اسلام", ".ادمن", ".العاب", ".سرعة (سرعة استجابة البوت)", ".لوجو", ".ai", ".ايديت"];
+const MENU_SECTIONS = [".اسلام", ".ادمن", ".لوجو", ".ai", ".ايديت", ".سرعة", ".المطور"];
 
 function menuHeader() {
-  return `👑RICO BOT👑\nاخـتر قـسم  مـن الاقـــسام الاتيـة\n` + MENU_SECTIONS.join("\n");
+  return (
+    `╭━━━━━━━━━━━━━━╮\n` +
+    `   👑 ⟦ 𝐑𝐈𝐂𝐎 𝐁𝐎𝐓 ⟧ 👑\n` +
+    `╰━━━━━━━━━━━━━━╯\n\n` +
+    `✦ اخـــــــــــتار قـــسم ✦\n\n` +
+    MENU_SECTIONS.map(s => `➤ ${s}`).join("\n") +
+    `\n\n╰─⟡ 𝐑𝐈𝐂𝐎 𝐁𝐎𝐓 ⟡─╯`
+  );
+}
+
+const withTimeout = (p, ms) =>
+  Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
+
+// يجيب رابط صورة البروفايل (أول jid ينجح). null لو الشخص مخفي صورتو
+async function getProfilePic(sock, jids) {
+  for (const j of jids.filter(Boolean)) {
+    try {
+      const url = await withTimeout(sock.profilePictureUrl(j, "image"), 4000);
+      if (url) return url;
+    } catch {}
+  }
+  return null;
 }
 
 // رسالة الترحيب بعد ما الرقم يتنصب
-const welcomeText = () => "مـرحـبا بك فـيRICO BOT جـرب اڪـتب(.اوامر)";
+const welcomeText = ({ name, ping }) =>
+  `╭━━━━━━━━━━━━━━╮\n` +
+  `  👑 مـــــرحبا بك فـــي RICO BOT 👑\n` +
+  `╰━━━━━━━━━━━━━━╯\n\n` +
+  `➤ اسـم المسـتخدم: ${name}\n\n` +
+  `➤ حـالة البـوت: مسـتقرة ✅\n\n` +
+  `➤ سـرعة: ${ping}ms ⚡\n\n` +
+  `➤ جـرب كـتابة (.اوامر)\n\n` +
+  `لاتحـــــــاول فــهمRICO BOT لانـه هــو الـذي يفـهمك❤`;
+
+// يجمع بيانات المستخدم اللي ربط رقمو: الاسم، سرعة الاستجابة، وصورة البروفايل
+async function buildWelcome(phone, sock) {
+  const own = stripDevice(sock.user?.id) || `${phone}@s.whatsapp.net`;
+  const name = String(sock.user?.name || "").trim() || phone;
+  const t0 = Date.now();
+  try { await withTimeout(sock.onWhatsApp(own), 8000); } catch {}
+  const ping = Date.now() - t0;
+  const pic = await getProfilePic(sock, [own]);
+  return { text: welcomeText({ name, ping }), pic, own };
+}
 
 const menuPlugin = {
   name: "menu",
   category: "other",
   commands: ["اوامر", "menu", "قائمة"],
-  run: async ctx => ctx.reply(menuHeader())
+  run: async ctx => {
+    // صورة صاحب الرسالة (في الخاص والقروب). في القروب ما نجرب remoteJid عشان ما نجيب صورة القروب
+    const key = ctx.msg.key;
+    const targets = key.fromMe
+      ? [stripDevice(ctx.sock.user?.id)]
+      : ctx.isGroup
+        ? [key.participantPn, key.participantAlt, key.participant, `${ctx.sender}@s.whatsapp.net`]
+        : [key.remoteJidAlt, key.remoteJid, `${ctx.sender}@s.whatsapp.net`];
+
+    const pic = await getProfilePic(ctx.sock, targets);
+    if (pic) {
+      try {
+        return await ctx.sock.sendMessage(ctx.jid, { image: { url: pic }, caption: menuHeader() }, { quoted: ctx.msg });
+      } catch (e) {
+        console.error("MENU PIC ERROR", e.message);
+      }
+    }
+    return ctx.reply(menuHeader());
+  }
 };
 
 const SECTION_ALIASES = {
@@ -290,6 +375,19 @@ const builtinPlugins = [
   },
   sectionFallback,
   {
+    name: "developer",
+    category: "other",
+    commands: ["المطور", "مطور", "owner"],
+    run: async ctx => {
+      const dev = ADMIN_NUMBERS[0];
+      await ctx.reply(
+        `👑 *RICO BOT* 👑\n\n➤ المطور: ريكو\n` +
+        (dev ? `➤ واتساب: https://wa.me/${dev}\n` : "") +
+        `➤ القناة: ${CHANNEL_LINK}`
+      );
+    }
+  },
+  {
     name: "admin-stats",
     admin: true,
     dev: true,
@@ -368,8 +466,29 @@ async function loadPlugins() {
       const exp = mod.default ?? mod;
       const list = Array.isArray(exp) ? exp : [exp];
 
+      // welcome.js = ملف الردود التلقائية: أي حاجة فيهو بدون أمر بتشتغل كرد تلقائي
+      const isWelcomeFile = path.basename(full).toLowerCase() === "welcome.js";
+
       for (const p of list) {
         if (typeof p === "function") {
+          const hook = typeof p.before === "function" ? p.before : typeof p.all === "function" ? p.all : null;
+          const hasCmd = [].concat(p.command || []).length > 0;
+
+          if (!hasCmd && (hook || p.auto || isWelcomeFile)) {
+            const fn = hook || p;
+            plugins.push({
+              file: full,
+              name: path.basename(full),
+              auto: true,
+              category: "other",
+              run: async ctx => fn.call(p, ctx.legacyM, {
+                conn: ctx.sock, sock: ctx.sock, args: ctx.args, text: ctx.text,
+                isAdmin: ctx.isAdmin, isOwner: ctx.isOwner, isGroup: ctx.isGroup
+              })
+            });
+            continue;
+          }
+
           plugins.push({
             file: full,
             legacy: true,
@@ -381,7 +500,8 @@ async function loadPlugins() {
             group: p.group
           });
         } else if (p && typeof p.run === "function") {
-          plugins.push({ file: full, ...p, category: p.category || folderCategory(full) });
+          const forceAuto = isWelcomeFile && !p.commands && !p.match && !p.auto;
+          plugins.push({ file: full, ...p, ...(forceAuto ? { auto: true } : {}), category: p.category || folderCategory(full) });
         }
       }
     } catch (e) {
@@ -462,6 +582,19 @@ async function handleIncoming(sock, { messages, type }) {
     const jid = m.key.remoteJid;
     if (!jid || jid === "status@broadcast") continue;
 
+    // رسائل قديمة (أوامر قديمة بترجع بعد إعادة الاتصال) ما بننفذها
+    const tsRaw = m.messageTimestamp;
+    const ts = tsRaw && typeof tsRaw === "object" ? (tsRaw.toNumber ? tsRaw.toNumber() : tsRaw.low) : Number(tsRaw || 0);
+    if (ts && Date.now() / 1000 - ts > 120) continue;
+
+    // نفس الرسالة ما تتنفذ مرتين
+    if (m.key.id) {
+      const seenKey = `${jid}:${m.key.id}`;
+      if (seenMsgs.has(seenKey)) continue;
+      seenMsgs.add(seenKey);
+      if (seenMsgs.size > 3000) seenMsgs.delete(seenMsgs.values().next().value);
+    }
+
     const isGroup = jid.endsWith("@g.us");
     const isSelfChat = !isGroup && (cleanPhone(jid) === myNumber || (!!myLid && stripDevice(jid) === myLid));
 
@@ -506,6 +639,7 @@ async function handleIncoming(sock, { messages, type }) {
       reply
     };
 
+    ctx.legacyM = legacyM;
     let handled = false;
 
     for (const plugin of plugins) {
@@ -638,7 +772,17 @@ async function sendWelcome(phone, sock) {
       const cur = sessions.get(phone);
       if (!cur || cur.sock !== sock) return; // السوكت اتبدل، الـ open الجديد بيكمل
       try {
-        await sock.sendMessage(stripDevice(sock.user?.id) || `${phone}@s.whatsapp.net`, { text: welcomeText() });
+        const w = await buildWelcome(phone, sock);
+        let done = false;
+        if (w.pic) {
+          try {
+            await sock.sendMessage(w.own, { image: { url: w.pic }, caption: w.text });
+            done = true;
+          } catch (e) {
+            console.error("WELCOME PIC ERROR", phone, e.message);
+          }
+        }
+        if (!done) await sock.sendMessage(w.own, { text: w.text });
         db.welcomed.push(phone);
         db.totalConnections++;
         saveDatabase();
@@ -674,6 +818,7 @@ function attachConnectionEvents(phone, sock) {
       current.persistent = true; // من هنا ورايح ما نستسلم أبداً، نفضل نحاول نرجعه
       clearTimeout(current.pairTimer);
       console.log("LINKED", phone);
+      registryAdd(phone);
 
       (async () => {
         await resolveChannel(sock);
@@ -747,6 +892,7 @@ function destroySession(phone, removeFiles) {
   }
   if (removeFiles) {
     fs.rmSync(sessionPath(phone), { recursive: true, force: true });
+    registryRemove(phone);
   }
 }
 
@@ -798,7 +944,8 @@ async function pairNumber(phone) {
 
 // بعد أي إعادة تشغيل للسيرفر: كل رقم كان مربوط يرجع تلقائي من غير ما صاحبه يعمل حاجة
 async function restoreAllSessions() {
-  const names = fs.readdirSync(SESSION_DIR);
+  const names = [...new Set([...fs.readdirSync(SESSION_DIR), ...loadRegistry()])];
+  console.log("RESTORE START | sessions folder:", fs.readdirSync(SESSION_DIR).length, "| numbers.json:", loadRegistry().length);
   let restored = 0;
 
   for (const name of names) {
@@ -807,7 +954,10 @@ async function restoreAllSessions() {
     if (db.bannedUsers.includes(phone)) continue;
 
     const credsFile = path.join(sessionPath(phone), "creds.json");
-    if (!fs.existsSync(credsFile)) continue;
+    if (!fs.existsSync(credsFile)) {
+      console.log("NO CREDS (القرص مش دائم؟ الرقم محتاج يتربط من جديد)", phone);
+      continue;
+    }
 
     // جلسة ما اكتمل ربطها أصلاً: ما فيها فايدة، نمسحها
     try {
