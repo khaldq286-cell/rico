@@ -31,7 +31,7 @@ const AI_SYSTEM = "أنت RICO AI، مساعد لمنصة RICO BOT. اتكلم �
 // قناة RICO BOT: رسائل البوت بتظهر كأنها معاد توجيهها من القناة
 const CHANNEL_LINK = "https://whatsapp.com/channel/0029VbEATWdHgZWfwMtoip0V";
 const CHANNEL_CODE = "0029VbEATWdHgZWfwMtoip0V";
-const BUILD = "r10-welcome"; // علامة النسخة: بتظهر في آخر القائمة وفي اللوغ
+const BUILD = "r11-welcome"; // علامة النسخة: بتظهر في آخر القائمة وفي اللوغ
 const CHANNEL_NAME = "RICO BOT";
 
 // أرقام المطورين (على مستوى المنصة كلها)
@@ -624,11 +624,20 @@ function attachConnectionEvents(phone, sock) {
           db.totalConnections++;
           saveDatabase();
           await sleep(1500);
+          const to = `${phone}@s.whatsapp.net`;
+          let welcome;
+          try {
+            welcome = buildWelcomeText(sock, phone, 0);
+          } catch (e) {
+            console.error("WELCOME BUILD ERROR", phone, e.message);
+            welcome = menuHeader(buildSections(true, false));
+          }
           const t0 = Date.now();
-          await sock.onWhatsApp(`${phone}@s.whatsapp.net`).catch(() => {});
-          const pingMs = Date.now() - t0;
-          await sock.sendMessage(`${phone}@s.whatsapp.net`, { text: buildWelcomeText(sock, phone, pingMs) })
-            .catch(e => console.error("WELCOME ERROR", phone, e.message));
+          try {
+            await sock.sendMessage(to, { text: welcome.replace("⚡ الاستجابة : 0ms", `⚡ الاستجابة : ${Date.now() - t0}ms`) });
+          } catch (e) {
+            console.error("WELCOME ERROR", phone, e.message);
+          }
         }
       })().catch(e => console.error("OPEN HANDLER ERROR", phone, e.message));
       return;
