@@ -2,16 +2,23 @@
 // .ايديت كيلوا   → البوت يجيب 4 ايديتات (فيديوهات قصيرة) للاسم.
 // بيشتغل مع الأنمي واللاعبين: .ايديت كرستيانو / .ايديت ميسي ...
 //
-// المصادر (بالترتيب):
-//  1) تيك توك عن طريق خدمة tikwm. لو وقفت أو حظرت السيرفر: غيّر EDIT_API_URL.
-//  2) يوتيوب (اختياري): بيشتغل بس لو نصبت المكتبتين:
+// المصادر (كلها بتشتغل مع بعض، والنتائج بتتخلط):
+//  1) تيك توك عن طريق tikwm (مجاني، ما محتاج مفتاح).
+//     لو وقفت أو حظرت السيرفر: غيّر EDIT_API_URL.
+//  2) إنستغرام وتطبيقات تانية عن طريق مزود API (يحتاج مفتاح):
+//        EDIT_IG_API_URL = رابط البحث عند المزود
+//        EDIT_IG_API_KEY = المفتاح
+//     البوت بيرسل ?query=الاسم وبيقرا أي روابط .mp4 في الرد، فالمزود لازم يرجع JSON فيهو فيديوهات.
+//     إنستغرام ما عندو بحث عام مجاني بدون تسجيل دخول، فلازم مزود خارجي.
+//  3) يوتيوب (اختياري): بيشتغل بس لو نصبت المكتبتين:
 //        npm i yt-search @distube/ytdl-core
 //     يوتيوب بيحظر سيرفرات الاستضافة كتير، فممكن ما يشتغل حتى مع المكتبات.
-//  إنستغرام: ما في طريقة بحث بدون تسجيل دخول، فما اتضاف.
-// لو البحث فشل، اللوغ بيطلع سطر "EDIT SEARCH ERROR" فيهو السبب الحقيقي.
+// لو البحث فشل في مصدر، اللوغ بيطلع سطر "EDIT SEARCH ERROR (اسم المصدر)" فيهو السبب.
 
 const API_URL = process.env.EDIT_API_URL || "https://www.tikwm.com/api/feed/search";
 const API_ORIGIN = new URL(API_URL).origin;
+const IG_API_URL = process.env.EDIT_IG_API_URL || "";
+const IG_API_KEY = process.env.EDIT_IG_API_KEY || "";
 const WANTED = 4;
 const MAX_ATTEMPTS = 10;
 const MAX_DURATION = 90;               // ثواني
@@ -26,7 +33,7 @@ try {
   yts = require("yt-search");
   ytdl = require("@distube/ytdl-core");
 } catch {
-  // اختياري: من غير المكتبات نكتفي بتيك توك
+  // اختياري: من غير المكتبات نكتفي بالمصادر التانية
 }
 
 const CMD_RE = /^[.!\/#](?:[اإأ]يديت|[اإأ]ديت|edit)(?=\s|$)/i;
@@ -92,6 +99,15 @@ function shuffle(arr) {
   return a;
 }
 
+async function readJson(res, label) {
+  const raw = await res.text();
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new Error(`${label} HTTP ${res.status} not JSON: ${raw.slice(0, 120).replace(/\s+/g, " ")}`);
+  }
+}
+
 /* ---------- تيك توك (tikwm) ---------- */
 
 const toList = videos =>
@@ -112,14 +128,8 @@ async function callApi(query, method) {
     signal: AbortSignal.timeout(TIMEOUT_MS)
   });
 
-  const raw = await res.text();
-  let data;
-  try {
-    data = JSON.parse(raw);
-  } catch {
-    throw new Error(`${method} HTTP ${res.status} not JSON: ${raw.slice(0, 120).replace(/\s+/g, " ")}`);
-  }
-  if (!res.ok) throw new Error(`${method} HTTP ${res.status}: ${data?.msg || raw.slice(0, 120)}`);
+  const data = await readJson(res, method);
+  if (!res.ok) throw new Error(`${method} HTTP ${res.status}: ${data?.msg || ""}`);
   return data;
 }
 
@@ -148,6 +158,61 @@ async function searchTikTok(query) {
     }
   }
   throw lastErr;
+}
+
+/* ---------- إنستغرام وتطبيقات تانية (عن طريق مزود API) ---------- */
+
+// بنمشي على كل الرد ونجمع أي كائن فيهو رابط فيديو (.mp4 أو حقل video_url)
+function collectVideos(node, out, depth = 0) {
+  if (!node || typeof node !== "object" || depth > 8 || out.length > 60) return;
+  if (Array.isArray(node)) {
+    for (const x of node) collectVideos(x, out, depth + 1);
+    return;
+  }
+
+  let url = null;
+  for (const k of ["video_url", "videoUrl", "play", "download_url", "url", "src", "mp4"]) {
+    const v = node[k];
+    if (typeof v !== "string" || !/^https?:\/\//i.test(v)) continue;
+    const looksVideo = /\.mp4(\?|$)/i.test(v) || /video/i.test(k) || k === "play";
+    if (looksVideo) {
+      url = v;
+      break;
+    }
+  }
+
+  if (url) {
+    const cap = typeof node.caption === "string" ? node.caption : node.caption?.text;
+    const title = String(node.title || cap || node.text || "").trim().slice(0, 80);
+    out.push({ url, title });
+  }
+
+  for (const v of Object.values(node)) {
+    if (v && typeof v === "object") collectVideos(v, out, depth + 1);
+  }
+}
+
+async function searchCustom(query) {
+  if (!IG_API_URL || !IG_API_KEY) return [];
+
+  const u = new URL(IG_API_URL);
+  u.searchParams.set("query", query);
+
+  const res = await fetch(u, {
+    headers: {
+      accept: "application/json",
+      "x-rapidapi-key": IG_API_KEY,   // لو المزود RapidAPI
+      "x-rapidapi-host": u.host
+    },
+    signal: AbortSignal.timeout(TIMEOUT_MS)
+  });
+
+  const data = await readJson(res, "custom");
+  if (!res.ok) throw new Error(`custom HTTP ${res.status}: ${data?.message || data?.msg || ""}`);
+
+  const out = [];
+  collectVideos(data, out);
+  return out.slice(0, 30);
 }
 
 /* ---------- يوتيوب (اختياري) ---------- */
@@ -183,36 +248,65 @@ async function downloadYouTube(url) {
 
 /* ---------- تجميع النتائج ---------- */
 
-async function gather(name) {
-  const queries = queriesFor(name);
-  const tiktok = [];
-  let failed = false;
-
+async function searchTikTokAll(queries, errors) {
+  const found = [];
   for (const q of queries) {
     try {
-      tiktok.push(...(await searchTikTok(q)));
+      found.push(...(await searchTikTok(q)));
     } catch (e) {
-      failed = true;
+      errors.push("tiktok");
       console.error("EDIT SEARCH ERROR (tiktok)", e.message);
     }
-    if (tiktok.length >= WANTED * 2) break;
+    if (found.length >= WANTED * 2) break;
     await sleep(1100); // الخدمة بتسمح بطلب في الثانية
   }
+  return found;
+}
+
+async function gather(name) {
+  const queries = queriesFor(name);
+  const errors = [];
+  let okSources = 0;
+
+  // تيك توك وإنستغرام/التطبيقات التانية بيتبحثو في نفس الوقت
+  const [tiktok, custom] = await Promise.all([
+    searchTikTokAll(queries, errors),
+    (async () => {
+      try {
+        return await searchCustom(queries[0]);
+      } catch (e) {
+        errors.push("custom");
+        console.error("EDIT SEARCH ERROR (instagram/custom)", e.message);
+        return [];
+      }
+    })()
+  ]);
+
+  if (tiktok.length) okSources++;
+  if (custom.length) okSources++;
 
   const seen = new Set();
-  const unique = tiktok.filter(v => (seen.has(v.url) ? false : seen.add(v.url)));
+  const unique = [...tiktok, ...custom].filter(v => {
+    if (seen.has(v.url)) return false;
+    seen.add(v.url);
+    return true;
+  });
   const list = shuffle(unique);
 
   if (list.length < WANTED && yts) {
     try {
-      list.push(...(await searchYouTube(queries[0])));
+      const yt = await searchYouTube(queries[0]);
+      list.push(...yt);
+      if (yt.length) okSources++;
     } catch (e) {
-      failed = true;
+      errors.push("youtube");
       console.error("EDIT SEARCH ERROR (youtube)", e.message);
     }
   }
 
-  return { list: list.slice(0, MAX_ATTEMPTS), failed: failed && !list.length };
+  // فشل فعلي بس لو ما في أي نتيجة ومصدر واحد على الأقل وقع
+  const failed = !list.length && errors.length > 0;
+  return { list: list.slice(0, MAX_ATTEMPTS), failed };
 }
 
 /* ---------- الرسائل ---------- */
