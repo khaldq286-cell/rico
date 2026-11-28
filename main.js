@@ -13,18 +13,9 @@ const makeWASocket = baileys.default;
 const { useMultiFileAuthState, DisconnectReason, makeCacheableSignalKeyStore } = baileys;
 
 const PORT = process.env.PORT || 3000;
-// مسار الحفظ: أولاً متغير DATA_DIR لو متضاف، وإلا من ملف data-dir.txt جنب main.js
-const DATA_DIR_FILE = path.join(__dirname, "data-dir.txt");
-function readDataDirFile() {
-  try {
-    return fs.readFileSync(DATA_DIR_FILE, "utf8").trim();
-  } catch {
-    return "";
-  }
-}
-const DATA_DIR = process.env.DATA_DIR || readDataDirFile() || __dirname;
-if (!process.env.DATA_DIR && DATA_DIR === __dirname) {
-  console.warn("WARNING: DATA_DIR غير مضبوط ولا في data-dir.txt. الجلسات راح تنمسح عند كل deploy.");
+const DATA_DIR = process.env.DATA_DIR || __dirname;
+if (!process.env.DATA_DIR) {
+  console.warn("WARNING: DATA_DIR غير مضبوط. الجلسات راح تنمسح عند كل deploy إلا لو الفولدر على Disk دائم.");
 }
 const SESSION_DIR = path.join(DATA_DIR, "sessions");
 const PLUGINS_DIR = path.join(__dirname, "plugins");
@@ -928,15 +919,11 @@ function attachConnectionEvents(phone, sock) {
       console.log("LINKED", phone);
       registryAdd(phone); // نحفظ الرقم في numbers.json عشان يرجع بعد أي تشغيل
 
-      // لو الجلسة رجعت بعد تشغيل السيرفر (مش ربط جديد): نبعت الترحيب تاني بدون ما نعيد الربط
-      const welcomeAgain = !!current.restored;
-      current.restored = false;
-
       (async () => {
         await resolveChannel(sock);
 
-        // رسالة ترحيب لكل ربط جديد، وكمان لكل رجوع بعد تشغيل السيرفر
-        if (!db.welcomed.includes(phone) || welcomeAgain) {
+        // رسالة ترحيب مرة واحدة لكل ربط جديد (تتعاد لو فشلت)
+        if (!db.welcomed.includes(phone)) {
           await sleep(1500);
           const to = `${phone}@s.whatsapp.net`;
           for (let attempt = 1; attempt <= 3; attempt++) {
@@ -962,12 +949,10 @@ function attachConnectionEvents(phone, sock) {
               if (!sentOk) await sock.sendMessage(to, { text: welcome });
               await sleep(1200); // رسالة القائمة لوحدها عشان ما تتداخل مع الترحيب
               await sock.sendMessage(to, { text: menuHeader(buildSections(true, false)) });
-              if (!db.welcomed.includes(phone)) {
-                db.welcomed.push(phone);
-                db.totalConnections++;
-              }
+              db.welcomed.push(phone);
+              db.totalConnections++;
               saveDatabase();
-              console.log("WELCOME SENT", phone, welcomeAgain ? "(after restore)" : "");
+              console.log("WELCOME SENT", phone);
               break;
             } catch (e) {
               console.error("WELCOME ERROR", phone, attempt, e.message);
@@ -1027,7 +1012,6 @@ async function startSession(phone, status = "pending", opts = {}) {
     status,
     reconnects: opts.reconnects || 0,
     persistent: !!opts.persistent,
-    restored: !!opts.restored,
     pairTimer: null
   });
   attachConnectionEvents(phone, sock);
@@ -1081,7 +1065,7 @@ async function restoreAllSessions() {
     }
 
     try {
-      await startSession(phone, "pending", { persistent: true, restored: true });
+      await startSession(phone, "pending", { persistent: true });
       restored++;
       console.log("RESTORED", phone);
     } catch (e) {
