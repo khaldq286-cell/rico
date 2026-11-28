@@ -357,7 +357,13 @@ async function execute(ctx, p, meta, c) {
       const targets = getTargets(ctx, arg);
       if (!targets.length) return ctx.reply("منشن العضو أو رد على رسالتو.");
       await sock.groupParticipantsUpdate(jid, targets, "remove");
-      return say(ctx, `🚫 تم طرد: ${targets.map(tag).join(" ")}`, targets);
+      const by = ctx.msg.key.participant || `${ctx.sender}@s.whatsapp.net`;
+      const who = targets.map(tag).join(" ");
+      return say(
+        ctx,
+        `🚫 تم طرد ${who} من القروب بواسطة ${tag(by)}`,
+        [...targets, by]
+      );
     }
 
     case "mute":
