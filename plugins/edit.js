@@ -195,7 +195,7 @@ async function gather(name) {
       failed = true;
       console.error("EDIT SEARCH ERROR (tiktok)", e.message);
     }
-    if (tiktok.length >= MAX_ATTEMPTS) break;
+    if (tiktok.length >= WANTED * 2) break;
     await sleep(1100); // الخدمة بتسمح بطلب في الثانية
   }
 
