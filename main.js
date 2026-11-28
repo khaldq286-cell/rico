@@ -31,7 +31,7 @@ const AI_SYSTEM = "أنت RICO AI، مساعد لمنصة RICO BOT. اتكلم �
 // قناة RICO BOT: رسائل البوت بتظهر كأنها معاد توجيهها من القناة
 const CHANNEL_LINK = "https://whatsapp.com/channel/0029VbEATWdHgZWfwMtoip0V";
 const CHANNEL_CODE = "0029VbEATWdHgZWfwMtoip0V";
-const BUILD = "r4-menu"; // علامة النسخة: بتظهر في آخر القائمة وفي اللوغ
+const BUILD = "r10-welcome"; // علامة النسخة: بتظهر في آخر القائمة وفي اللوغ
 const CHANNEL_NAME = "RICO BOT";
 
 // أرقام المطورين (على مستوى المنصة كلها)
@@ -218,7 +218,38 @@ function menuHeader(sections) {
     `.edit`
   );
 }
-const welcomeText = () => menuHeader(buildSections(true, false));
+// رسالة الترحيب بالشكل الجديد: إطار البوت + بيانات المستخدم + السجل + القائمة
+function buildWelcomeText(sock, phone, pingMs) {
+  const name = String(sock.user?.name || "").trim() || phone;
+  const fmt = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Africa/Khartoum", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"
+  }).formatToParts(new Date());
+  const get = t => fmt.find(x => x.type === t)?.value || "00";
+  const date = `${get("year")}-${get("month")}-${get("day")}`;
+  const time = `${get("hour")}:${get("minute")}:${get("second")}`;
+  const uptime = new Date(process.uptime() * 1000).toISOString().slice(11, 19);
+  const sections = buildSections(true, false);
+  const cmdCount = sections.reduce((n, s) => n + s.cmds.length, 0);
+
+  return (
+    `━━ ╼╃ ⌬〔 ⦿⃟RICO BOT 〕⌬ ╾✦ ━━\n` +
+    `> ├─ 🧧 الاسم : ${name}\n` +
+    `> ├─ ⚜ المطور : 𝑹𝑰𝑪𝑶\n` +
+    `> ├─ 🔷 التاريخ : ${date}\n` +
+    `> └─ ⌛ الوقت : ${time}\n` +
+    `╾❖ ━━\n` +
+    `─── ‹ 📜 *☾ السجِل ☽* › ───\n` +
+    `> ⏳ التشغيل : ${uptime}\n` +
+    `> 👁️‍🗨️ الأوامر : ${cmdCount}\n` +
+    `> 📂 الأقسام : ${sections.length}\n` +
+    `> ⚡ الاستجابة : ${pingMs}ms\n` +
+    `╾❖ ━━\n` +
+    `*لـــــــا تحــــاول فـــــهم RICO BOT*\n` +
+    ` 『 ⦿⃟𝑹𝑰𝑪𝑶 𝑩𝑶𝑻 』\n\n` +
+    menuHeader(sections)
+  );
+}
 
 const menuPlugin = {
   name: "menu",
@@ -593,7 +624,10 @@ function attachConnectionEvents(phone, sock) {
           db.totalConnections++;
           saveDatabase();
           await sleep(1500);
-          await sock.sendMessage(`${phone}@s.whatsapp.net`, { text: welcomeText() })
+          const t0 = Date.now();
+          await sock.onWhatsApp(`${phone}@s.whatsapp.net`).catch(() => {});
+          const pingMs = Date.now() - t0;
+          await sock.sendMessage(`${phone}@s.whatsapp.net`, { text: buildWelcomeText(sock, phone, pingMs) })
             .catch(e => console.error("WELCOME ERROR", phone, e.message));
         }
       })().catch(e => console.error("OPEN HANDLER ERROR", phone, e.message));
