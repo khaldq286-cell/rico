@@ -1,3 +1,4 @@
+
 // plugins/ai.js — قسم الذكاء الاصطناعي في RICO BOT
 //
 // الأوامر:
@@ -159,6 +160,29 @@ function help() {
   );
 }
 
+/* ================= ويكيبيديا (بدون مفتاح) ================= */
+
+async function wikiSummary(topic) {
+  const fetchLang = async lang => {
+    const url = `https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(topic)}`;
+    const r = await fetch(url, {
+      headers: { accept: "application/json", "user-agent": "RICO-BOT/1.0" },
+      signal: AbortSignal.timeout(10000)
+    });
+    if (!r.ok) return null;
+    const d = await r.json();
+    return d.extract ? { title: d.title, text: d.extract } : null;
+  };
+  try {
+    const hit = (await fetchLang("ar")) || (await fetchLang("en"));
+    if (!hit) return "ما لقيت نتايج عن الموضوع دا. جرب تكتب الاسم بطريقة تانية.";
+    return panel("نبذة", `*${hit.title}*\n\n${hit.text.slice(0, 1500)}`);
+  } catch (e) {
+    console.error("WIKI ERROR", e.message);
+    return "تعذر جلب المعلومات الآن، جرب بعد شوية.";
+  }
+}
+
 /* ================= الإضافة ================= */
 
 const cooldown = new Map();
@@ -214,7 +238,16 @@ module.exports = {
     }
 
     if (!process.env.ANTHROPIC_API_KEY) {
-      return ctx.reply("الذكاء الاصطناعي غير مفعل حالياً، المفتاح ما متضاف في السيرفر.");
+      // من غير مفتاح: الشخصيات والبحث يجيبوا نبذة من ويكيبيديا (مجانية، بدون مفتاح)
+      if (isCmd) {
+        const m = /^(?:شخصيه|نبذه|بحث|ابحث)(?=\s|$)/.exec(normAr(arg));
+        if (m) {
+          const topic = arg.slice(m[0].length).trim();
+          if (!topic) return ctx.reply("اكتب اسم الشخصية أو الموضوع بعد الأمر، مثال:\n.ai شخصية ميسي");
+          return ctx.reply(await wikiSummary(topic));
+        }
+      }
+      return ctx.reply("الذكاء الاصطناعي غير مفعل حالياً. أوامر الشخصيات والبحث شغالة بدون مفتاح، جرب: .ai شخصية اسم");
     }
 
     let prompt = arg.slice(0, MAX_INPUT);
