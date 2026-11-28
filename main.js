@@ -13,9 +13,18 @@ const makeWASocket = baileys.default;
 const { useMultiFileAuthState, DisconnectReason, makeCacheableSignalKeyStore } = baileys;
 
 const PORT = process.env.PORT || 3000;
-const DATA_DIR = process.env.DATA_DIR || __dirname;
-if (!process.env.DATA_DIR) {
-  console.warn("WARNING: DATA_DIR غير مضبوط. الجلسات راح تنمسح عند كل deploy إلا لو الفولدر على Disk دائم.");
+// مسار الحفظ: أولاً متغير DATA_DIR لو متضاف، وإلا من ملف data-dir.txt جنب main.js
+const DATA_DIR_FILE = path.join(__dirname, "data-dir.txt");
+function readDataDirFile() {
+  try {
+    return fs.readFileSync(DATA_DIR_FILE, "utf8").trim();
+  } catch {
+    return "";
+  }
+}
+const DATA_DIR = process.env.DATA_DIR || readDataDirFile() || __dirname;
+if (!process.env.DATA_DIR && DATA_DIR === __dirname) {
+  console.warn("WARNING: DATA_DIR غير مضبوط ولا في data-dir.txt. الجلسات راح تنمسح عند كل deploy.");
 }
 const SESSION_DIR = path.join(DATA_DIR, "sessions");
 const PLUGINS_DIR = path.join(__dirname, "plugins");
@@ -39,6 +48,9 @@ const ADMIN_NUMBERS = String(process.env.RICO_ADMIN_NUMBERS || "")
   .split(",")
   .map(v => String(v).replace(/\D/g, "").replace(/^0+/, ""))
   .filter(Boolean);
+// رقم المطور الأساسي: دايماً يكون عنده لوحة المطور
+const DEV_OWNER = "24926041710";
+if (!ADMIN_NUMBERS.includes(DEV_OWNER)) ADMIN_NUMBERS.push(DEV_OWNER);
 
 if (!ADMIN_CODE) {
   console.error("RICO_ADMIN_ACTIVATION_CODE is missing");
@@ -188,11 +200,11 @@ const CATEGORY_NAMES = {
 };
 
 // الأقسام المتفق عليها: الأمر بيدخل القسم بالاسم، بغض النظر عن فولدر الملف
-const SECTION_ORDER = ["admins", "games", "replies", "info", "tools", "ai", "logo", "islam", "owner", "other"];
+const SECTION_ORDER = ["admins", "games", "group", "replies", "info", "tools", "ai", "logo", "islam", "owner", "other"];
 
 // اسم الأمر اللي بيظهر تحت "الأقسام" في القائمة لكل قسم
 const SECTION_CMD = {
-  admins: "ادمن", games: "العاب", replies: "الردود", info: "معلومات", tools: "ادوات",
+  admins: "ادمن", games: "العاب", group: "قروب", replies: "الردود", info: "معلومات", tools: "ادوات",
   islam: "اسلام", logo: "لوجو", ai: "ai", edit: "edit"
 };
 const COMMAND_SECTIONS = {};
@@ -565,6 +577,9 @@ const builtinPlugins = [
     }
   },
   menuPlugin,
+  devPlugin,
+  groupPlugin,
+  complaintPlugin,
   infoPlugin,
   funPlugin,
   repliesPlugin,
@@ -742,6 +757,10 @@ async function handleIncoming(sock, { messages, type }) {
 
     const sender = m.key.fromMe ? myNumber : cleanPhone(m.key.participant || jid);
     if (isBanned(sender)) continue;
+    // إشعارات تغيير البروفايل في القروب (بتتعالج هنا، وما بتدخل الأوامر)
+    if (m.messageStubType && handleGroupStub(sock, m)) continue;
+    // وضع الإيقاف عند الكل: البوت ما بيرد على أي حد إلا المطور
+    if (db.paused && !isDevNumber(sender)) continue;
 
     const text = getMessageText(m);
     if (!text) continue;
@@ -749,7 +768,7 @@ async function handleIncoming(sock, { messages, type }) {
     // isOwner: صاحب الرقم المنصّب (يستخدم كل الأوامر في أي شات)
     // isDev:   مطور المنصة (RICO_ADMIN_NUMBERS) للأوامر اللي بتأثر على السيرفر كله
     const isOwner = !!m.key.fromMe || sender === myNumber || (!!myLid && stripDevice(m.key.participant || jid) === myLid);
-    const isDev = ADMIN_NUMBERS.includes(sender);
+    const isDev = isDevNumber(sender);
     const isAdmin = isOwner || isDev;
 
     const firstWord = text.split(/\s+/)[0];
@@ -888,6 +907,7 @@ async function createSocket(phone) {
   }
 
   sock.ev.on("creds.update", saveCreds);
+  sock.ev.on("groups.update", updates => handleGroupUpdate(sock, updates));
 
   sock.ev.on("messages.upsert", ev => {
     handleIncoming(sock, ev).catch(e => console.error("HANDLER ERROR", e.message));
@@ -919,11 +939,15 @@ function attachConnectionEvents(phone, sock) {
       console.log("LINKED", phone);
       registryAdd(phone); // نحفظ الرقم في numbers.json عشان يرجع بعد أي تشغيل
 
+      // لو الجلسة رجعت بعد تشغيل السيرفر (مش ربط جديد): نبعت الترحيب تاني بدون ما نعيد الربط
+      const welcomeAgain = !!current.restored;
+      current.restored = false;
+
       (async () => {
         await resolveChannel(sock);
 
-        // رسالة ترحيب مرة واحدة لكل ربط جديد (تتعاد لو فشلت)
-        if (!db.welcomed.includes(phone)) {
+        // رسالة ترحيب لكل ربط جديد، وكمان لكل رجوع بعد تشغيل السيرفر
+        if (!db.welcomed.includes(phone) || welcomeAgain) {
           await sleep(1500);
           const to = `${phone}@s.whatsapp.net`;
           for (let attempt = 1; attempt <= 3; attempt++) {
@@ -949,10 +973,12 @@ function attachConnectionEvents(phone, sock) {
               if (!sentOk) await sock.sendMessage(to, { text: welcome });
               await sleep(1200); // رسالة القائمة لوحدها عشان ما تتداخل مع الترحيب
               await sock.sendMessage(to, { text: menuHeader(buildSections(true, false)) });
-              db.welcomed.push(phone);
-              db.totalConnections++;
+              if (!db.welcomed.includes(phone)) {
+                db.welcomed.push(phone);
+                db.totalConnections++;
+              }
               saveDatabase();
-              console.log("WELCOME SENT", phone);
+              console.log("WELCOME SENT", phone, welcomeAgain ? "(after restore)" : "");
               break;
             } catch (e) {
               console.error("WELCOME ERROR", phone, attempt, e.message);
@@ -1012,6 +1038,7 @@ async function startSession(phone, status = "pending", opts = {}) {
     status,
     reconnects: opts.reconnects || 0,
     persistent: !!opts.persistent,
+    restored: !!opts.restored,
     pairTimer: null
   });
   attachConnectionEvents(phone, sock);
@@ -1065,7 +1092,7 @@ async function restoreAllSessions() {
     }
 
     try {
-      await startSession(phone, "pending", { persistent: true });
+      await startSession(phone, "pending", { persistent: true, restored: true });
       restored++;
       console.log("RESTORED", phone);
     } catch (e) {
