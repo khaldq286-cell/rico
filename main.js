@@ -4,6 +4,7 @@ const express = require("express");
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
+const os = require("os");
 const { pathToFileURL } = require("url");
 const pino = require("pino");
 const baileys = require("@whiskeysockets/baileys");
@@ -22,11 +23,18 @@ function readDataDirFile() {
     return "";
   }
 }
-const DATA_DIR = process.env.DATA_DIR || readDataDirFile() || __dirname;
-if (!process.env.DATA_DIR && DATA_DIR === __dirname) {
+// حفظ الجلسات بين التشغيلات: مقفول مؤقتاً لحد ما نجهز الجلسات. وطالما مقفول، الجلسات في فولدر مؤقت
+// وما بنستخدم القرص ولا DATA_DIR (عشان ما يطلعش EACCES).
+const PERSIST_SESSIONS = false;
+const DATA_DIR = PERSIST_SESSIONS
+  ? (process.env.DATA_DIR || readDataDirFile() || __dirname)
+  : __dirname;
+if (PERSIST_SESSIONS && DATA_DIR === __dirname) {
   console.warn("WARNING: DATA_DIR غير مضبوط ولا في data-dir.txt. الجلسات راح تنمسح عند كل deploy.");
 }
-const SESSION_DIR = path.join(DATA_DIR, "sessions");
+const SESSION_DIR = PERSIST_SESSIONS
+  ? path.join(DATA_DIR, "sessions")
+  : path.join(os.tmpdir(), "rico-sessions");
 const PLUGINS_DIR = path.join(__dirname, "plugins");
 const PAIRING_TIMEOUT_MS = 120000;
 const MAX_RECONNECTS = 5;
@@ -78,10 +86,12 @@ function saveRegistry(list) {
   }
 }
 function registryAdd(phone) {
+  if (!PERSIST_SESSIONS) return;
   const list = loadRegistry();
   if (!list.includes(phone)) saveRegistry([...list, phone]);
 }
 function registryRemove(phone) {
+  if (!PERSIST_SESSIONS) return;
   saveRegistry(loadRegistry().filter(p => p !== phone));
 }
 
@@ -522,6 +532,254 @@ const toolsPlugin = {
       return ctx.reply(`🧮 ${expr} = *${result}*`);
     } catch {
       return ctx.reply("العملية دي ما مفهومة، تأكد من الأقواس والأرقام.");
+    }
+  }
+};
+
+/* ================= قسم القروب + إشعارات + لوحة المطور + الشكاوي ================= */
+
+if (!Array.isArray(db.devs)) db.devs = [];
+if (!Array.isArray(db.complaints)) db.complaints = [];
+db.paused = !!db.paused;
+
+const isDevNumber = n => ADMIN_NUMBERS.includes(n) || db.devs.includes(n);
+const myNum = sock => cleanPhone(sock.user?.id?.split(":")[0]?.split("@")[0]);
+const toJid = n => `${cleanPhone(n)}@s.whatsapp.net`;
+const dnorm = s => String(s || "").trim().replace(/^[.!\/#]/, "").replace(/\s+/g, " ")
+  .replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي");
+const GLINE = "── ⋅ ⋅ ── 🪻 ── ⋅ ⋅ ──";
+
+// وقت آخر إجراء عملناه بنفسنا على القروب، عشان ما نعلن عنو مرتين
+const ownGroupAction = new Map();
+const markOwn = jid => ownGroupAction.set(jid, Date.now());
+const recentlyOwn = jid => Date.now() - (ownGroupAction.get(jid) || 0) < 10000;
+
+async function groupMetaOf(sock, jid) {
+  try { return await sock.groupMetadata(jid); } catch { return null; }
+}
+async function botIsGroupAdmin(sock, jid) {
+  const meta = await groupMetaOf(sock, jid);
+  const p = meta?.participants?.find(x => cleanPhone(x.id) === myNum(sock));
+  return !!p && (p.admin === "admin" || p.admin === "superadmin");
+}
+
+// إشعار قصير بالزخرفة، بيمنشن اللي عمل التغيير لو عرفناه
+function sendGroupNote(sock, jid, title, author) {
+  const line = author ? `${title} من قــبل @${cleanPhone(author)}` : title;
+  return sock.sendMessage(jid, {
+    text: `*⪩ ${line} ↯ •*\n${GLINE}\n> ⦂ RICO BOT ╷`,
+    mentions: author ? [toJid(author)] : []
+  }).catch(e => console.error("GROUP NOTE ERROR", e.message));
+}
+
+// إشعارات تغيير الصورة (من رسالة stub في القروب)
+const STUB = baileys.WAMessageStubType || {};
+function handleGroupStub(sock, m) {
+  const jid = m.key?.remoteJid || "";
+  if (!jid.endsWith("@g.us")) return false;
+  if (STUB.GROUP_CHANGE_ICON === undefined || m.messageStubType !== STUB.GROUP_CHANGE_ICON) return false;
+  const author = m.key.participant || "";
+  if (recentlyOwn(jid) || (author && cleanPhone(author) === myNum(sock))) return true;
+  sendGroupNote(sock, jid, "تـم تغــــيير البـروفـايل", author);
+  return true;
+}
+
+// إشعارات تغيير الاسم والوصف وقفل/فتح الشات (من groups.update)
+function handleGroupUpdate(sock, updates) {
+  for (const u of updates || []) {
+    const jid = u.id;
+    if (!jid || !jid.endsWith("@g.us") || recentlyOwn(jid)) continue;
+    const author = u.author || u.participant || "";
+    if (author && cleanPhone(author) === myNum(sock)) continue;
+    if (typeof u.subject === "string") sendGroupNote(sock, jid, "تـم تغــــيير اسـم القـروب", author);
+    if (typeof u.desc === "string") sendGroupNote(sock, jid, "تـم تغــــيير وصف القـروب", author);
+    if (typeof u.announce === "boolean") {
+      sendGroupNote(sock, jid, u.announce ? "تـم قـفل الشـات" : "تـم فـتح الشـات", author);
+    }
+  }
+}
+
+const groupPlugin = {
+  name: "group",
+  category: "group",
+  commands: ["قروب", "تعديل", "تغيير"],
+  run: async ctx => {
+    if (!ctx.isGroup) return ctx.reply("أوامر القروب بتشتغل داخل القروب بس 👥");
+    const parts = String(ctx.text).trim().split(/\s+/);
+    const cmd = dnorm(parts[0]);
+    const sub = dnorm(parts[1] || "");
+    const value = parts.slice(2).join(" ").trim();
+
+    const meta = await groupMetaOf(ctx.sock, ctx.jid);
+    if (!meta) return ctx.reply("ما قدرت أجيب بيانات القروب الآن، جرب بعد شوية 🙏");
+
+    if (cmd === "قروب") {
+      const owner = meta.owner || meta.participants?.find(p => p.admin === "superadmin")?.id || "";
+      const desc = meta.desc ? String(meta.desc).trim() : "ما في وصف";
+      return ctx.sock.sendMessage(ctx.jid, {
+        text:
+          `*⪩ معلومات القـروب ↯ •*\n${GLINE}\n\n` +
+          `📛 الاسم : ${meta.subject || "-"}\n\n` +
+          `📝 الوصف :\n${desc}\n\n` +
+          `👑 المالك : ${owner ? "@" + cleanPhone(owner) : "غير معروف"}\n\n` +
+          `${GLINE}\n> ⦂ RICO BOT ╷`,
+        mentions: owner ? [toJid(owner)] : []
+      }, { quoted: ctx.msg });
+    }
+
+    // باقي الأوامر: للأدمن بس، والبوت لازم يكون أدمن
+    const groupAdmin = await isGroupAdmin(ctx.sock, ctx.jid, ctx.sender);
+    if (!groupAdmin && !ctx.isDev) return ctx.reply("الأمر ده للأدمن بس 🔒");
+    if (!(await botIsGroupAdmin(ctx.sock, ctx.jid))) return ctx.reply("لازم أكون أدمن في القروب عشان أغير حاجة 🛡️");
+
+    if (cmd === "تعديل" && sub === "الوصف") {
+      if (!value) return ctx.reply("اكتب الوصف الجديد بعد الأمر:\n.تعديل الوصف ...");
+      await ctx.sock.groupUpdateDescription(ctx.jid, value.slice(0, 500));
+      markOwn(ctx.jid);
+      return ctx.reply("✅ تم تعديل وصف القروب");
+    }
+    if (cmd === "تعديل" && sub === "الاسم") {
+      if (!value) return ctx.reply("اكتب الاسم الجديد بعد الأمر:\n.تعديل الاسم ...");
+      await ctx.sock.groupUpdateSubject(ctx.jid, value.slice(0, 100));
+      markOwn(ctx.jid);
+      return ctx.reply("✅ تم تعديل اسم القروب");
+    }
+    if (cmd === "تغيير" && sub === "الصورة") {
+      const ci = ctx.msg.message?.extendedTextMessage?.contextInfo || {};
+      const quoted = ci.quotedMessage;
+      if (!quoted?.imageMessage) return ctx.reply("رد على صورة واكتب .تغيير الصورة");
+      try {
+        const buffer = await baileys.downloadMediaMessage(
+          { key: { remoteJid: ctx.jid, id: ci.stanzaId, participant: ci.participant }, message: quoted },
+          "buffer",
+          {}
+        );
+        await ctx.sock.updateProfilePicture(ctx.jid, buffer);
+        markOwn(ctx.jid);
+        return ctx.reply("✅ تم تغيير صورة القروب");
+      } catch (e) {
+        console.error("GROUP PIC ERROR", e.message);
+        return ctx.reply("ما قدرت أغير الصورة، جرب صورة تانية 🙏");
+      }
+    }
+    return ctx.reply("الأوامر:\n.قروب\n.تعديل الوصف <الوصف>\n.تعديل الاسم <الاسم>\n.تغيير الصورة (رد على صورة)");
+  }
+};
+
+const complaintPlugin = {
+  name: "complaint",
+  category: "other",
+  commands: ["شكوى"],
+  run: async ctx => {
+    const text = String(ctx.text).trim().replace(/^\S+\s*/, "").slice(0, 500);
+    if (!text) return ctx.reply("اكتب الشكوى بعد الأمر، مثال:\n.شكوى البوت بطيء");
+    db.complaints.push({ from: ctx.sender, text, t: Date.now() });
+    if (db.complaints.length > 500) db.complaints.splice(0, db.complaints.length - 500);
+    saveDatabase();
+    return ctx.reply("✅ وصلت شكواك للمطور، شكراً.");
+  }
+};
+
+// لوحة المطور: في الخاص بس، ومطور بس
+const DEV_CMDS = [
+  "لوحه المطور", "زياده حد التنصيب", "تقليل حد التنصيب", "اضافه المطور", "حظر مستخدم",
+  "فك حظر المستخدم", "الشكاوي", "حاله البوت عامتا", "ايقاف البوت عند الكل",
+  "تشغيل البوت عند الكل", "وضع الصيانه"
+];
+const devCmdOf = text => {
+  const t = dnorm(text);
+  return DEV_CMDS.find(c => t === c || t.startsWith(c + " "));
+};
+
+const devPlugin = {
+  name: "developer",
+  category: "owner",
+  dev: true,
+  match: text => !!devCmdOf(text),
+  run: async ctx => {
+    if (ctx.isGroup) return ctx.reply("لوحة المطور في الخاص بس 🔒");
+    const cmd = devCmdOf(ctx.text);
+    const arg = dnorm(ctx.text).slice(cmd.length).trim();
+    const digits = toLatinDigits(arg).replace(/\D/g, "");
+    const num = parseInt(toLatinDigits(arg), 10);
+    const need = () => ctx.reply("ادخل رقمه، مثال:\n.اضافة المطور 249××××××××××");
+
+    switch (cmd) {
+      case "لوحه المطور": {
+        const top = Object.entries(db.commands || {})
+          .map(([k, v]) => [k, v.length])
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 5);
+        return ctx.reply(
+          `*⪩ لوحة المطور ↯ •*\n${GLINE}\n\n` +
+          `عدد المتصلون بالبوت: ${connectedCount()}\n` +
+          `الاوامر الاكثر استخداما: ${top.map(([k, n]) => `${k} (${n})`).join("، ") || "ما في بعد"}\n` +
+          `الحد الاقصى للتنصيب: ${effectiveLimit()}\n\n${GLINE}\n` +
+          `.زيادة حد التنصيب\n.تقليل حد التنصيب\n.اضافة المطور 249××××\n.حظر مستخدم 249××××\n` +
+          `.فك حظر المستخدم 249××××\n.الشكاوي\n.حالة البوت عامتاً\n.ايقاف البوت عند الكل\n` +
+          `.تشغيل البوت عند الكل\n.وضع الصيانة\n${GLINE}\n> ⦂ RICO BOT ╷`
+        );
+      }
+      case "زياده حد التنصيب":
+      case "تقليل حد التنصيب": {
+        if (!Number.isFinite(num) || num <= 0) return ctx.reply("اكتب العدد، مثال:\n.زيادة حد التنصيب 5");
+        const delta = cmd.startsWith("زياده") ? num : -num;
+        db.installAdjust += delta;
+        saveDatabase();
+        return ctx.reply(`✅ الحد الأقصى للتنصيب الآن: ${effectiveLimit()}`);
+      }
+      case "اضافه المطور": {
+        if (digits.length < 10 || digits.startsWith("0")) return need();
+        if (!db.devs.includes(digits)) db.devs.push(digits);
+        saveDatabase();
+        return ctx.reply(`✅ تمت إضافة المطور ${digits}`);
+      }
+      case "حظر مستخدم": {
+        if (digits.length < 10 || digits.startsWith("0")) return need();
+        if (!db.bannedUsers.includes(digits)) db.bannedUsers.push(digits);
+        saveDatabase();
+        return ctx.reply(`✅ تم حظر ${digits}`);
+      }
+      case "فك حظر المستخدم": {
+        if (digits.length < 10 || digits.startsWith("0")) return need();
+        db.bannedUsers = db.bannedUsers.filter(p => p !== digits);
+        saveDatabase();
+        return ctx.reply(`✅ تم فك حظر ${digits}`);
+      }
+      case "الشكاوي": {
+        const last = db.complaints.slice(-10).reverse();
+        if (!last.length) return ctx.reply("ما في شكاوي لسه ✅");
+        return ctx.reply(
+          `*⪩ الشكاوي ↯ •*\n${GLINE}\n\n` +
+          last.map((c, i) => `${i + 1}. ${c.from} — ${c.text}`).join("\n") +
+          `\n\n${GLINE}\n> ⦂ RICO BOT ╷`
+        );
+      }
+      case "حاله البوت عامتا": {
+        return ctx.reply(
+          `*⪩ حالة البوت عامتاً ↯ •*\n${GLINE}\n\n` +
+          `📶 المتصلون: ${connectedCount()}\n` +
+          `⏸ الإيقاف عند الكل: ${db.paused ? "متوقف" : "شغال"}\n` +
+          `🛠 الصيانة: ${db.maintenance ? "مفعّلة" : "متوقفة"}\n` +
+          `🧮 الحد الأقصى: ${effectiveLimit()}\n` +
+          `⏳ التشغيل: ${fmtUptime(Date.now() - BOT_STARTED)}\n\n${GLINE}\n> ⦂ RICO BOT ╷`
+        );
+      }
+      case "ايقاف البوت عند الكل": {
+        db.paused = true;
+        saveDatabase();
+        return ctx.reply("⏸ تم إيقاف البوت عند الكل، المطور بس اللي يقدر يستخدمه.");
+      }
+      case "تشغيل البوت عند الكل": {
+        db.paused = false;
+        saveDatabase();
+        return ctx.reply("▶️ البوت شغال عند الكل.");
+      }
+      case "وضع الصيانه": {
+        db.maintenance = !db.maintenance;
+        saveDatabase();
+        return ctx.reply(db.maintenance ? "🛠 تم تفعيل وضع الصيانة" : "✅ تم إيقاف وضع الصيانة");
+      }
     }
   }
 };
@@ -1115,310 +1373,4 @@ app.use((req, res, next) => {
   if (origin) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Access-Control-Allow-Credentials", "true");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-    res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
-  }
-  if (req.method === "OPTIONS") return res.sendStatus(204);
-  next();
-});
-
-// ملفات الواجهة (CSS / JS / صور) من فولدر public
-// فولدر plugins في جذر المشروع، فمش متاح للمتصفح أصلاً
-app.use(express.static(path.join(__dirname, "public")));
-
-// الصفحة الرئيسية: public/index.html
-app.get("/", (req, res) => {
-  res.sendFile(path.join(__dirname, "public", "index.html"));
-});
-
-function requireAdmin(req, res, next) {
-  const token = getCookie(req, "rico_admin");
-  const exp = token && adminTokens.get(token);
-  if (!exp || exp < Date.now()) {
-    if (token) adminTokens.delete(token);
-    return res.status(401).json({ message: "سجل دخول من جديد" });
-  }
-  next();
-}
-
-setInterval(() => {
-  const now = Date.now();
-  for (const [token, exp] of adminTokens) if (exp < now) adminTokens.delete(token);
-}, 60 * 60 * 1000);
-
-/* ----- عام ----- */
-
-app.get("/api/health", (req, res) => {
-  res.json({ ok: true, uptime: Math.round(process.uptime()), sessions: sessions.size });
-});
-
-app.get("/api/public", (req, res) => {
-  res.json({ maintenance: db.maintenance, available: Math.max(0, effectiveLimit() - sessions.size) });
-});
-
-app.get("/api/stats", (req, res) => {
-  res.json({ users: connectedCount() });
-});
-
-app.get("/api/status", (req, res) => {
-  const phone = cleanPhone(req.query.number);
-  res.json({ linked: isValidPhone(phone) && isLinked(phone) });
-});
-
-app.get("/api/pair/status", (req, res) => {
-  const phone = cleanPhone(req.query.number);
-  res.json({ linked: isValidPhone(phone) && isLinked(phone) });
-});
-
-app.post("/api/pair", async (req, res) => {
-  try {
-    const phone = cleanPhone(req.body?.phone || req.body?.number);
-    if (!isValidPhone(phone)) {
-      return res.status(400).json({ success: false, message: "الرقم غير صحيح" });
-    }
-    if (db.maintenance) {
-      return res.status(503).json({ success: false, message: "السيرفر في وضع الصيانة حالياً" });
-    }
-    if (db.bannedUsers.includes(phone)) {
-      return res.status(403).json({ success: false, message: "الرقم محظور" });
-    }
-    if (isLinked(phone)) {
-      return res.status(409).json({ success: false, message: "الرقم مرتبط بالفعل" });
-    }
-    if (!sessions.has(phone) && sessions.size >= effectiveLimit()) {
-      return res.status(429).json({ success: false, message: "وصلنا للحد الأقصى من التنصيبات" });
-    }
-
-    db.welcomed = db.welcomed.filter(p => p !== phone);
-    saveDatabase();
-    await startSession(phone, "pending");
-    await sleep(2500);
-
-    const sock = sessions.get(phone)?.sock;
-    if (!sock) throw new Error("session lost");
-
-    const code = await sock.requestPairingCode(phone);
-    console.log("PAIR CODE GENERATED", phone, code);
-
-    const current = sessions.get(phone);
-    if (current?.sock === sock) {
-      current.pairTimer = setTimeout(() => {
-        if (sessions.get(phone)?.status !== "linked") {
-          console.log("PAIR TIMEOUT", phone);
-          db.failedConnections++;
-          saveDatabase();
-          destroySession(phone, true);
-        }
-      }, PAIRING_TIMEOUT_MS);
-    }
-
-    res.json({ success: true, code });
-
-  } catch (e) {
-    console.error("PAIR ERROR", e.message);
-    db.failedConnections++;
-    saveDatabase();
-    res.status(500).json({ success: false, message: "تعذر توليد الكود، حاول مرة تانية" });
-  }
-});
-
-app.post("/api/reconnect", async (req, res) => {
-  try {
-    const phone = cleanPhone(req.body?.phone || req.body?.number);
-    if (!isValidPhone(phone)) return res.status(400).json({ success: false, message: "الرقم غير صحيح" });
-    if (isLinked(phone)) return res.json({ success: true, message: "متصل بالفعل" });
-    if (!fs.existsSync(path.join(sessionPath(phone), "creds.json"))) {
-      return res.status(404).json({ success: false, message: "ما فيش جلسة محفوظة لهذا الرقم" });
-    }
-    await startSession(phone, "pending", { persistent: true });
-    res.json({ success: true });
-  } catch (e) {
-    res.status(500).json({ success: false, message: "فشل إعادة الاتصال" });
-  }
-});
-
-app.post("/api/support", (req, res) => {
-  const msg = String(req.body?.msg || "").trim().slice(0, 2000);
-  if (!msg) return res.status(400).json({ success: false, message: "اكتب المشكلة" });
-  db.support.push({
-    msg,
-    contact: String(req.body?.contact || "").slice(0, 200),
-    at: new Date().toISOString()
-  });
-  saveDatabase();
-  res.json({ success: true });
-});
-
-app.post("/api/ai", async (req, res) => {
-  const text = String(req.body?.text || "").trim().slice(0, 2000);
-  if (!text) return res.status(400).json({ success: false, message: "اكتب سؤالك" });
-
-  const key = process.env.ANTHROPIC_API_KEY;
-  if (!key) return res.status(503).json({ success: false, message: "الذكاء الاصطناعي غير مفعل" });
-
-  try {
-    const r = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-api-key": key,
-        "anthropic-version": "2023-06-01"
-      },
-      body: JSON.stringify({
-        model: AI_MODEL,
-        max_tokens: 700,
-        system: AI_SYSTEM,
-        messages: [{ role: "user", content: text }]
-      })
-    });
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.error?.message || "anthropic error");
-    // نجمع كل الأجزاء في فقرة واحدة عشان الرد يطلع رسالة واحدة بس
-    const reply = (d.content || [])
-      .filter(b => b.type === "text")
-      .map(b => b.text)
-      .join(" ")
-      .replace(/\s*\n+\s*/g, " ")
-      .replace(/\s{2,}/g, " ")
-      .trim();
-    res.json({ success: true, reply: reply || "ما قدرت أرد، جرب تاني." });
-  } catch (e) {
-    console.error("AI ERROR", e.message);
-    res.status(502).json({ success: false, message: "تعذر الرد الآن، حاول بعد شوية" });
-  }
-});
-
-/* ----- المطور ----- */
-
-app.post("/api/developer/login", (req, res) => {
-  const hash = crypto.createHash("sha256").update(String(req.body?.password || "")).digest();
-  if (!crypto.timingSafeEqual(hash, ADMIN_HASH)) {
-    return res.status(401).json({ message: "الكود غلط" });
-  }
-  const token = crypto.randomBytes(32).toString("hex");
-  const maxAge = 12 * 60 * 60 * 1000;
-  adminTokens.set(token, Date.now() + maxAge);
-
-  const secure = isSecure(req);
-  res.cookie("rico_admin", token, {
-    httpOnly: true,
-    secure,
-    sameSite: secure ? "none" : "lax",
-    maxAge
-  });
-  res.json({ success: true });
-});
-
-app.post("/api/developer/logout", (req, res) => {
-  const token = getCookie(req, "rico_admin");
-  if (token) adminTokens.delete(token);
-  res.clearCookie("rico_admin", { httpOnly: true, sameSite: "none", secure: true });
-  res.json({ success: true });
-});
-
-app.get("/api/developer/stats", requireAdmin, (req, res) => {
-  res.json({
-    users: sessions.size,
-    connected: connectedCount(),
-    failed: db.failedConnections,
-    limit: effectiveLimit(),
-    banned: db.bannedUsers.length,
-    maintenance: db.maintenance
-  });
-});
-
-app.post("/api/developer/limit", requireAdmin, (req, res) => {
-  const n = Number(req.body?.limit);
-  if (!Number.isInteger(n) || n < 1) return res.status(400).json({ message: "الحد لازم رقم صحيح أكبر من صفر" });
-  db.installLimit = n;
-  saveDatabase();
-  res.json({ success: true });
-});
-
-app.post("/api/developer/adjust", requireAdmin, (req, res) => {
-  const delta = Number(req.body?.delta);
-  if (!Number.isInteger(delta)) return res.status(400).json({ message: "القيمة غلط" });
-  db.installAdjust += delta;
-  saveDatabase();
-  res.json({ success: true });
-});
-
-app.post("/api/developer/maintenance", requireAdmin, (req, res) => {
-  db.maintenance = Boolean(req.body?.on);
-  saveDatabase();
-  res.json({ success: true, maintenance: db.maintenance });
-});
-
-app.post("/api/developer/ban", requireAdmin, (req, res) => {
-  const phone = cleanPhone(req.body?.phone);
-  if (!isValidPhone(phone)) return res.status(400).json({ message: "الرقم غير صحيح" });
-  if (!db.bannedUsers.includes(phone)) db.bannedUsers.push(phone);
-  destroySession(phone, true);
-  saveDatabase();
-  res.json({ success: true });
-});
-
-app.post("/api/developer/unban", requireAdmin, (req, res) => {
-  const phone = cleanPhone(req.body?.phone);
-  db.bannedUsers = db.bannedUsers.filter(p => p !== phone);
-  saveDatabase();
-  res.json({ success: true });
-});
-
-app.post("/api/developer/announce", requireAdmin, async (req, res) => {
-  const text = String(req.body?.announcement || "").trim().slice(0, 2000);
-  if (!text) return res.status(400).json({ message: "اكتب الإعلان" });
-
-  let sent = 0;
-  for (const [phone, entry] of sessions) {
-    if (entry.status !== "linked") continue;
-    try {
-      await entry.sock.sendMessage(`${phone}@s.whatsapp.net`, { text });
-      sent++;
-    } catch (e) {
-      console.error("ANNOUNCE ERROR", phone, e.message);
-    }
-  }
-
-  db.announcements.push({ text, sent, at: new Date().toISOString() });
-  saveDatabase();
-  res.json({ success: true, sent });
-});
-
-app.get("/api/developer/commands", requireAdmin, (req, res) => {
-  const span = PERIODS[req.query.period] || PERIODS.d;
-  const since = Date.now() - span;
-  const rows = Object.entries(db.commands)
-    .map(([cmd, times]) => [cmd, times.filter(t => t >= since).length])
-    .filter(r => r[1] > 0)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 10);
-  res.json(rows);
-});
-
-app.get("/api/developer/numbers", requireAdmin, (req, res) => {
-  const rows = [...sessions].map(([phone, entry]) => ({
-    number: phone,
-    status: entry.status === "linked" ? "متصل" : "قيد الربط",
-    banned: db.bannedUsers.includes(phone)
-  }));
-  res.json(rows);
-});
-
-/* ================= التشغيل ================= */
-
-const server = app.listen(PORT, "0.0.0.0", () => {
-  console.log(`RICO server running on port ${PORT} | BUILD ${BUILD}`);
-  loadPlugins()
-    .then(() => restoreAllSessions())
-    .catch(e => console.error("STARTUP ERROR", e.message));
-});
-
-function shutdown() {
-  flushDatabase();
-  server.close(() => process.exit(0));
-  setTimeout(() => process.exit(0), 3000).unref();
-}
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
-process.on("unhandledRejection", e => console.error("UNHANDLED", e?.message || e));
+    res.setHea
