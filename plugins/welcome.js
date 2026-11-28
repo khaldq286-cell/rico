@@ -6,7 +6,7 @@
 
 const CONFIG = {
   enabled: true,
-  inGroups: false,   // خليها true لو عايزه يرد في القروبات
+  inGroups: true,    // true = يرد في القروبات كمان
   cooldownMs: 4000,  // مدة الانتظار بين ردين لنفس الشات
 }
 
