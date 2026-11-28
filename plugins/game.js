@@ -349,6 +349,43 @@ async function playGuess(ctx) {
 
 /* ================= التسلية: تقييم وزواج ================= */
 
+const sleepMs = ms => new Promise(r => setTimeout(r, ms));
+
+// نفس الرسالة بتتعدل خطوة خطوة لحد ما توصل 100%، وبعدين النتيجة كلها في نفس الرسالة
+const loadingFrame = (title, p) => {
+  const filled = Math.round(p / 10);
+  return `${title}\n${"▰".repeat(filled)}${"▱".repeat(10 - filled)} ${p}%`;
+};
+
+async function editMsg(ctx, key, text, mentions) {
+  try {
+    await ctx.sock.sendMessage(ctx.jid, { text, mentions, edit: key });
+    return true;
+  } catch (e) {
+    console.error("GAME EDIT ERROR", e.message);
+    return false;
+  }
+}
+
+// بتشتغل في حوالي 65 ثانية: 10 تعديلات، وآخر تعديل هو النتيجة
+async function animateThenShow(ctx, title, finalText, mentions = []) {
+  let sent = null;
+  try {
+    sent = await ctx.sock.sendMessage(ctx.jid, { text: loadingFrame(title, 0), mentions }, { quoted: ctx.msg });
+  } catch (e) {
+    console.error("GAME SEND ERROR", e.message);
+  }
+  const key = sent?.key;
+  if (!key) return say(ctx, finalText, mentions);
+
+  for (let p = 10; p <= 90; p += 10) {
+    await sleepMs(6500);
+    await editMsg(ctx, key, loadingFrame(title, p), mentions);
+  }
+  await sleepMs(6500);
+  if (!(await editMsg(ctx, key, finalText, mentions))) return say(ctx, finalText, mentions);
+}
+
 async function playRate(ctx) {
   const target = getTarget(ctx);
   const male = Math.floor(Math.random() * 101);
@@ -360,7 +397,7 @@ async function playRate(ctx) {
   const maleBar = on.repeat(m) + off.repeat(10 - m);
   const femaleBar = off.repeat(10 - f) + on.repeat(f);
 
-  await say(ctx,
+  await animateThenShow(ctx, "جاري التقييم 📊",
     `*⪩ تقييم ${tag(target)} ↯ •*\n${LINE}\n\n` +
     `مـعدل الـذڪـورة ${male}%\n${maleBar}\n\n` +
     `مـعدل الانـــوثـة ${female}%\n${femaleBar}\n\n` +
@@ -378,7 +415,7 @@ async function playMarry(ctx) {
   if (members.length < 2) return ctx.reply("القروب محتاج عضوين على الأقل.");
 
   const [bride, groom] = shuffle(members);
-  await say(ctx,
+  await animateThenShow(ctx, "جاري البحث عن الزوجين 💍",
     `*⪩ مراسم الزواج 💍 ↯ •*\n${LINE}\n\n` +
     `العـروس 👰\n${tag(bride)}\n\nالعـريس 🤵\n${tag(groom)}\n\n${LINE}\n` +
     `مبـروك لـيكو ان شاء الله تولدو 100طفل 👶\n${rand(MARRY_LINES)}`,
