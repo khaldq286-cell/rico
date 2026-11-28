@@ -31,7 +31,7 @@ const AI_SYSTEM = "أنت RICO AI، مساعد لمنصة RICO BOT. اتكلم �
 // قناة RICO BOT: رسائل البوت بتظهر كأنها معاد توجيهها من القناة
 const CHANNEL_LINK = "https://whatsapp.com/channel/0029VbEATWdHgZWfwMtoip0V";
 const CHANNEL_CODE = "0029VbEATWdHgZWfwMtoip0V";
-const BUILD = "r13-welcome"; // علامة النسخة: بتظهر في آخر القائمة وفي اللوغ
+const BUILD = "r15-menu"; // علامة النسخة: بتظهر في آخر القائمة وفي اللوغ
 const CHANNEL_NAME = "RICO BOT";
 
 // أرقام المطورين (على مستوى المنصة كلها)
@@ -206,11 +206,22 @@ const MENU_LINE = "── ⋅ ⋅ ── 🪻 ── ⋅ ⋅ ──";
 
 // نص القائمة الرئيسية (نفسو بيتبعت كترحيب بعد الربط)
 function menuHeader(sections) {
-  const list = sections.map((s, i) => `⦑ ${i + 1} ⦒ ⦂ ${s.title} (${s.cmds.length})`).join("\n");
+  const icons = ["🔷", "🧧", "⚜", "🔶", "🪻", "🌙", "👑", "🛡️", "📌"];
+  const rows = sections.map((s, i) => {
+    const last = i === sections.length - 1;
+    return `> ${last ? "└" : "├"}─ ${icons[i % icons.length]} *${s.title}* (${s.cmds.length})`;
+  });
+  const cmds = [".ادمن", ".العاب", ".اسلام", ".لوجو", ".ai", ".edit"];
   return (
-    `*مـرحبا بك فيRICO BOT 👑 اختر القسم*\n${MENU_LINE}\n\n` +
-    `${list}\n\n${MENU_LINE}\n` +
-    `.ادمن\n.العاب\n.اسلام\n.لوجو\n.ai\n.edit`
+    `━━ ╼╃ ⌬〔 ⦿⃟RICO BOT 〕⌬ ╾✦ ━━\n` +
+    `   ✦ *اخـــــتار قـــسم* ✦\n` +
+    `╾❖ ━━\n` +
+    rows.join("\n") + `\n` +
+    `╾❖ ━━\n` +
+    `─── ‹ 📜 *☾ الأقسام ☽* › ───\n` +
+    cmds.map(c => `> ➤ ${c}`).join("\n") + `\n` +
+    `╾❖ ━━\n` +
+    `  『 ⦿⃟𝑹𝑰𝑪𝑶 𝑩𝑶𝑻 』`
   );
 }
 // رسالة الترحيب بالشكل الجديد: إطار البوت + بيانات المستخدم + السجل + القائمة
@@ -241,8 +252,7 @@ function buildWelcomeText(sock, phone, pingMs) {
     `> ⚡ الاستجابة : ${pingMs}ms\n` +
     `╾❖ ━━\n` +
     `*لـــــــا تحــــاول فـــــهم RICO BOT*\n` +
-    ` 『 ⦿⃟𝑹𝑰𝑪𝑶 𝑩𝑶𝑻 』\n\n` +
-    menuHeader(sections)
+    ` 『 ⦿⃟𝑹𝑰𝑪𝑶 𝑩𝑶𝑻 』`
   );
 }
 
@@ -627,6 +637,8 @@ function attachConnectionEvents(phone, sock) {
               ]);
               const pingMs = Date.now() - t0;
               await sock.sendMessage(to, { text: buildWelcomeText(sock, phone, pingMs) });
+              await sleep(1200); // رسالة القائمة لوحدها عشان ما تتداخل مع الترحيب
+              await sock.sendMessage(to, { text: menuHeader(buildSections(true, false)) });
               db.welcomed.push(phone);
               db.totalConnections++;
               saveDatabase();
