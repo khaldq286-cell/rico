@@ -31,7 +31,7 @@ const AI_SYSTEM = "أنت RICO AI، مساعد لمنصة RICO BOT. اتكلم �
 // قناة RICO BOT: رسائل البوت بتظهر كأنها معاد توجيهها من القناة
 const CHANNEL_LINK = "https://whatsapp.com/channel/0029VbEATWdHgZWfwMtoip0V";
 const CHANNEL_CODE = "0029VbEATWdHgZWfwMtoip0V";
-const BUILD = "r11-welcome"; // علامة النسخة: بتظهر في آخر القائمة وفي اللوغ
+const BUILD = "r13-welcome"; // علامة النسخة: بتظهر في آخر القائمة وفي اللوغ
 const CHANNEL_NAME = "RICO BOT";
 
 // أرقام المطورين (على مستوى المنصة كلها)
@@ -210,12 +210,7 @@ function menuHeader(sections) {
   return (
     `*مـرحبا بك فيRICO BOT 👑 اختر القسم*\n${MENU_LINE}\n\n` +
     `${list}\n\n${MENU_LINE}\n` +
-    `.ادمن`
-    `.العاب`
-    `.اسلام`
-    `.لوجو`
-    `.ai`
-    `.edit`
+    `.ادمن\n.العاب\n.اسلام\n.لوجو\n.ai\n.edit`
   );
 }
 // رسالة الترحيب بالشكل الجديد: إطار البوت + بيانات المستخدم + السجل + القائمة
@@ -618,25 +613,29 @@ function attachConnectionEvents(phone, sock) {
       (async () => {
         await resolveChannel(sock);
 
-        // رسالة ترحيب مرة واحدة بس لكل رقم
+        // رسالة ترحيب مرة واحدة لكل ربط جديد (تتعاد لو فشلت)
         if (!db.welcomed.includes(phone)) {
-          db.welcomed.push(phone);
-          db.totalConnections++;
-          saveDatabase();
           await sleep(1500);
           const to = `${phone}@s.whatsapp.net`;
-          let welcome;
-          try {
-            welcome = buildWelcomeText(sock, phone, 0);
-          } catch (e) {
-            console.error("WELCOME BUILD ERROR", phone, e.message);
-            welcome = menuHeader(buildSections(true, false));
-          }
-          const t0 = Date.now();
-          try {
-            await sock.sendMessage(to, { text: welcome.replace("⚡ الاستجابة : 0ms", `⚡ الاستجابة : ${Date.now() - t0}ms`) });
-          } catch (e) {
-            console.error("WELCOME ERROR", phone, e.message);
+          for (let attempt = 1; attempt <= 3; attempt++) {
+            try {
+              // نقيس الاستجابة بسؤال واتساب عن الرقم (بمهلة 8 ثواني)، ونبني الرسالة بعدها
+              const t0 = Date.now();
+              await Promise.race([
+                sock.onWhatsApp(to).catch(() => {}),
+                new Promise(r => setTimeout(r, 8000))
+              ]);
+              const pingMs = Date.now() - t0;
+              await sock.sendMessage(to, { text: buildWelcomeText(sock, phone, pingMs) });
+              db.welcomed.push(phone);
+              db.totalConnections++;
+              saveDatabase();
+              console.log("WELCOME SENT", phone);
+              break;
+            } catch (e) {
+              console.error("WELCOME ERROR", phone, attempt, e.message);
+              await sleep(4000);
+            }
           }
         }
       })().catch(e => console.error("OPEN HANDLER ERROR", phone, e.message));
@@ -841,6 +840,8 @@ app.post("/api/pair", async (req, res) => {
       return res.status(429).json({ success: false, message: "وصلنا للحد الأقصى من التنصيبات" });
     }
 
+    db.welcomed = db.welcomed.filter(p => p !== phone);
+    saveDatabase();
     await startSession(phone, "pending");
     await sleep(2500);
 
