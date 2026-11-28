@@ -31,7 +31,7 @@ const AI_SYSTEM = "أنت RICO AI، مساعد لمنصة RICO BOT. اتكلم �
 // قناة RICO BOT: رسائل البوت بتظهر كأنها معاد توجيهها من القناة
 const CHANNEL_LINK = "https://whatsapp.com/channel/0029VbEATWdHgZWfwMtoip0V";
 const CHANNEL_CODE = "0029VbEATWdHgZWfwMtoip0V";
-const BUILD = "r15-menu"; // علامة النسخة: بتظهر في آخر القائمة وفي اللوغ
+const BUILD = "r17-sections"; // علامة النسخة: بتظهر في آخر القائمة وفي اللوغ
 const CHANNEL_NAME = "RICO BOT";
 
 // أرقام المطورين (على مستوى المنصة كلها)
@@ -225,6 +225,65 @@ function menuHeader(sections) {
   );
 }
 // رسالة الترحيب بالشكل الجديد: إطار البوت + بيانات المستخدم + السجل + القائمة
+const withTimeout = (p, ms) =>
+  Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
+
+// يجيب رابط صورة البروفايل لأول رقم ينجح، أو null لو مخفية
+async function getProfilePic(sock, jids) {
+  for (const j of jids.filter(Boolean)) {
+    try {
+      const url = await withTimeout(sock.profilePictureUrl(j, "image"), 4000);
+      if (url) return url;
+    } catch {}
+  }
+  return null;
+}
+
+const toLatinDigits = v => String(v).replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d));
+const installCooldown = new Map();
+
+class PairError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+// يولد كود الاقتران لرقم (بيستخدمه أمر .تنصيب)
+async function pairNumber(phone) {
+  if (!isValidPhone(phone)) throw new PairError(400, "الرقم غير صحيح");
+  if (db.maintenance) throw new PairError(503, "السيرفر في وضع الصيانة حالياً");
+  if (db.bannedUsers.includes(phone)) throw new PairError(403, "الرقم محظور");
+  if (isLinked(phone)) throw new PairError(409, "الرقم مرتبط بالفعل");
+  if (!sessions.has(phone) && sessions.size >= effectiveLimit()) {
+    throw new PairError(429, "وصلنا للحد الأقصى من التنصيبات");
+  }
+  db.welcomed = db.welcomed.filter(p => p !== phone);
+  saveDatabase();
+
+  await startSession(phone, "pending");
+  await sleep(2500);
+
+  const sock = sessions.get(phone)?.sock;
+  if (!sock) throw new Error("session lost");
+
+  const code = await sock.requestPairingCode(phone);
+  console.log("PAIR CODE GENERATED", phone, code);
+
+  const current = sessions.get(phone);
+  if (current?.sock === sock) {
+    current.pairTimer = setTimeout(() => {
+      if (sessions.get(phone)?.status !== "linked") {
+        console.log("PAIR TIMEOUT", phone);
+        db.failedConnections++;
+        saveDatabase();
+        destroySession(phone, true);
+      }
+    }, PAIRING_TIMEOUT_MS);
+  }
+  return code;
+}
+
 function buildWelcomeText(sock, phone, pingMs) {
   const name = String(sock.user?.name || "").trim() || phone;
   const fmt = new Intl.DateTimeFormat("en-GB", {
@@ -284,7 +343,67 @@ const menuPlugin = {
 
 // إضافات مدمجة: القائمة وأوامر المطور
 // dev: true  = للمطورين بس (RICO_ADMIN_NUMBERS)، لأنها بتأثر على المنصة كلها
+const SECTION_ALIASES = {
+  "ادمن": "admins", "الادمن": "admins", "admin": "admins",
+  "اسلام": "islam", "الاسلام": "islam",
+  "العاب": "games", "الالعاب": "games",
+  "لوجو": "logo", "لوغو": "logo", "logo": "logo",
+  "ai": "ai", "ذكاء": "ai", "ايديت": "edit", "المطور": "owner"
+};
+
+const sectionFallback = {
+  name: "section-fallback",
+  fallback: true,
+  run: async ctx => {
+    const first = ctx.text.split(/\s+/)[0] || "";
+    if (!/^[.!\/#]/.test(first)) return false;
+    const key = SECTION_ALIASES[first.slice(1).toLowerCase()];
+    if (!key) return false;
+    const sec = buildSections(true, ctx.isDev).find(x => x.key === key);
+    if (!sec || !sec.cmds.length) {
+      await ctx.reply(`قسم ${CATEGORY_NAMES[key] || key}: ما في أوامر محملة فيهو حالياً.`);
+      return true;
+    }
+    const list = sec.cmds.map(c => `➤ .${c.name}${c.admin ? " 🔒" : ""}`).join("\n");
+    await ctx.reply(`━━ ╼╃ ⌬〔 ⦿⃟RICO BOT 〕⌬ ╾✦ ━━\n   ✦ *${sec.title}* ✦\n╾❖ ━━\n${list}\n╾❖ ━━`);
+    return true;
+  }
+};
+
+const installPlugin = {
+  name: "install",
+  category: "other",
+  match: text => /^[.!\/#]تنصيب(\s|$)/.test(text),
+  run: async ctx => {
+    if (ctx.isGroup) return ctx.reply("ابعت الأمر في الخاص عشان الكود ما يظهر للناس.");
+    const digits = toLatinDigits(ctx.args.join("")).replace(/\D/g, "");
+    if (!digits) return ctx.reply("ادخل رقمك\nمثـال\n.تنصيب 249××××××××××");
+    if (digits.startsWith("0") || digits.length < 10 || digits.length > 15) {
+      return ctx.reply("الرقم غير صحيح، اكتبو بمفتاح الدولة من غير صفر ومن غير +\nمثـال\n.تنصيب 249××××××××××");
+    }
+    const wait = Math.ceil(((installCooldown.get(ctx.sender) || 0) + 60000 - Date.now()) / 1000);
+    if (!ctx.isAdmin && wait > 0) return ctx.reply(`استنى ${wait} ثانية وجرب تاني.`);
+    installCooldown.set(ctx.sender, Date.now());
+
+    await ctx.reply("⏳ جاري توليد الكود...");
+    try {
+      const code = await pairNumber(digits);
+      const shown = code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
+      await ctx.reply("واتساب ← الأجهزة المرتبطة ← ربط برقم الهاتف، وأدخل الكود دا خلال دقيقتين 👇");
+      await ctx.sock.sendMessage(ctx.jid, { text: shown });
+    } catch (e) {
+      if (e instanceof PairError) return ctx.reply(e.message);
+      console.error("PAIR ERROR", e.message);
+      db.failedConnections++;
+      saveDatabase();
+      await ctx.reply("تعذر توليد الكود، حاول مرة تانية");
+    }
+  }
+};
+
 const builtinPlugins = [
+  installPlugin,
+  sectionFallback,
   {
     name: "greeting",
     match: (text, ctx) => !ctx.isGroup && (!ctx.msg.key.fromMe || ctx.isSelfChat) && /^(ال)?سلام/.test(text),
@@ -354,6 +473,16 @@ async function loadPlugins() {
       // ?t= بيخلي إعادة التحميل تجيب النسخة الجديدة من الملف
       const mod = await import(pathToFileURL(full).href + `?t=${Date.now()}`);
       const exp = mod.default ?? mod;
+      if (typeof mod.handle === "function" && !mod.commands) {
+        plugins.push({
+          file: full,
+          name: path.basename(full),
+          auto: true,
+          category: "other",
+          run: async ctx => !!(await mod.handle(ctx.sock, ctx.msg, { text: ctx.text, from: ctx.jid, prefix: ".", isGroup: ctx.isGroup }))
+        });
+        continue;
+      }
       const list = Array.isArray(exp) ? exp : [exp];
 
       for (const p of list) {
@@ -540,6 +669,18 @@ async function handleIncoming(sock, { messages, type }) {
       break;
     }
 
+    // ما في plugin رد: نجرب بدائل الأقسام (.ادمن، .العاب...)
+    if (!handled) {
+      for (const plugin of plugins) {
+        if (!plugin.fallback) continue;
+        try {
+          if (await plugin.run(ctx)) { handled = true; break; }
+        } catch (e) {
+          console.error("FALLBACK ERROR", plugin.name, e.message);
+        }
+      }
+    }
+
     // ما في أمر مطابق: نجرب الرد التلقائي (مش على رسائلك انت)
     if (!handled && (!m.key.fromMe || isSelfChat)) {
       for (const plugin of plugins) {
@@ -636,7 +777,18 @@ function attachConnectionEvents(phone, sock) {
                 new Promise(r => setTimeout(r, 8000))
               ]);
               const pingMs = Date.now() - t0;
-              await sock.sendMessage(to, { text: buildWelcomeText(sock, phone, pingMs) });
+              const welcome = buildWelcomeText(sock, phone, pingMs);
+              const pic = await getProfilePic(sock, [stripDevice(sock.user?.id)]);
+              let sentOk = false;
+              if (pic) {
+                try {
+                  await sock.sendMessage(to, { image: { url: pic }, caption: welcome });
+                  sentOk = true;
+                } catch (e) {
+                  console.error("WELCOME PIC ERROR", phone, e.message);
+                }
+              }
+              if (!sentOk) await sock.sendMessage(to, { text: welcome });
               await sleep(1200); // رسالة القائمة لوحدها عشان ما تتداخل مع الترحيب
               await sock.sendMessage(to, { text: menuHeader(buildSections(true, false)) });
               db.welcomed.push(phone);
